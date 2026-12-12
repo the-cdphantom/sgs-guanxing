@@ -1,0 +1,18 @@
+{
+  "native": {
+    "updateUrl": "https://raw.githubusercontent.com/the-cdphantom/sgs-guanxing/release/yjcm-stargazer.meta.js",
+    "downloadUrl": "https://raw.githubusercontent.com/the-cdphantom/sgs-guanxing/release/yjcm-stargazer.user.js"
+  },
+  "channels": [
+    {
+      "id": "github",
+      "label": "GitHub",
+      "manifestUrl": "https://raw.githubusercontent.com/the-cdphantom/sgs-guanxing/release/release.json",
+      "installUrlTemplate": "https://raw.githubusercontent.com/the-cdphantom/sgs-guanxing/release/versions/{version}/yjcm-stargazer.user.js",
+      "releasePageUrl": "https://github.com/the-cdphantom/sgs-guanxing/releases"
+    }
+  ],
+  "publicKeys": {
+    "guanxing-2026-12": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEHu5ZQ0sXbjMAzlQ_EtqkVoa-6FAT5N7E2v8iK0ZuAnMTQfDz7RPiF8EySAphR_oN3VY-Rttumz9O0_X0In0DoQ"
+  }
+}

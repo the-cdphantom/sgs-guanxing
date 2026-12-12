@@ -1,0 +1,9 @@
+node_modules/
+dist/
+data/
+reports/
+assets/2v2/mapping-review-*.json
+*.log
+*.tmp-*
+*.pem
+*.key

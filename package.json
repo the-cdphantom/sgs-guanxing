@@ -1,0 +1,27 @@
+{
+  "name": "yjcm-stargazer",
+  "version": "0.1.1",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "engines": {
+    "node": ">=22"
+  },
+  "type": "module",
+  "description": "观星问计（一将成名活动与武将资料独立插件）",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "scan": "node src/cli.mjs",
+    "watch": "node src/cli.mjs --watch"
+  },
+  "dependencies": {
+    "fflate": "0.8.2"
+  },
+  "devDependencies": {
+    "acorn": "8.15.0",
+    "esbuild": "0.25.10",
+    "fake-indexeddb": "^6.2.4",
+    "jsdom": "26.1.0",
+    "prettier": "3.6.2"
+  }
+}
