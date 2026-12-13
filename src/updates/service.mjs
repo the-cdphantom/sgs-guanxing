@@ -1,12 +1,14 @@
 import { Store } from "../storage.mjs";
 import { compareVersions, verifyRelease } from "./release.mjs";
 import { fetchRelease } from "./transport.mjs";
+import { updateChoice } from "./channels.mjs";
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
 const RETRY = [1, 2, 4, 8, 24];
 const RESULT_KEY = "updates:result";
 const AUTO_KEY = "updates:auto";
+const CHANNEL_KEY = "updates:channel";
 const LOCK = "yjcm-stargazer:updates";
 
 export function createUpdates({
@@ -25,9 +27,9 @@ export function createUpdates({
   const lifecycle = new AbortController();
   const listeners = new Set();
   let result = {}, timer, inFlight, auto = true, storageOK = true;
-  let lastManual = -Infinity;
+  let lastManual = -Infinity, cancelRead, generation = 0;
   let view = {
-    currentVersion: version, auto, checkedAt: null, candidate: null, links: [],
+    currentVersion: version, auto, channel: "github", checkedAt: null, candidate: null, links: [],
     manualLinks: channels.map(({ id, label, releasePageUrl }) => ({ id, label, url: releasePageUrl })),
     status: channels.length ? (supported ? "idle" : "insecure") : "unconfigured",
   };
@@ -102,7 +104,7 @@ export function createUpdates({
 
   function schedule(delay) {
     win.clearTimeout(timer);
-    if (!auto || !storageOK || !supported || !channels.length || lifecycle.signal.aborted ||
+    if (view.channel !== "github" || !auto || !storageOK || !supported || !channels.length || lifecycle.signal.aborted ||
         !win.navigator.locks?.request || document.hidden || win.navigator.onLine === false) return;
     timer = win.setTimeout(() => void check().catch(() => {}), delay);
   }
@@ -113,7 +115,7 @@ export function createUpdates({
   const ready = Promise.resolve().then(async () => {
     try {
       auto = (await store.get(AUTO_KEY)) !== false;
-      emit({ auto });
+      emit({ auto, channel: updateChoice(await store.get(CHANNEL_KEY)).id });
     } catch {
       storageOK = false;
     }
@@ -125,6 +127,7 @@ export function createUpdates({
   async function readChannel(channel) {
     const controller = new AbortController();
     const cancel = () => controller.abort();
+    cancelRead = cancel;
     lifecycle.signal.addEventListener("abort", cancel, { once: true });
     let timeout;
     try {
@@ -137,6 +140,7 @@ export function createUpdates({
       return await Promise.race([pending, expired]);
     } catch {} finally {
       win.clearTimeout(timeout);
+      cancelRead = undefined;
       lifecycle.signal.removeEventListener("abort", cancel);
     }
     return null;
@@ -145,28 +149,31 @@ export function createUpdates({
   async function poll(manual, requestedAt, previousCheck) {
     await load();
     if (lifecycle.signal.aborted) return;
-    if (!manual && storageOK) {
+    if (storageOK) {
       try {
         auto = (await store.get(AUTO_KEY)) !== false;
-        if (auto !== view.auto) emit({ auto });
+        const channel = updateChoice(await store.get(CHANNEL_KEY)).id;
+        if (auto !== view.auto || channel !== view.channel) emit({ auto, channel });
       } catch {
         storageOK = false;
       }
     }
+    if (view.channel !== "github" || lifecycle.signal.aborted) return;
     if (!manual && (!auto || !storageOK || document.hidden || (result.nextAt || 0) > now())) return;
     if (manual && result.checkedAt >= requestedAt && result.checkedAt !== previousCheck) return;
     if (win.navigator.onLine === false) {
       emit({ status: "unavailable", candidate: null, links: [] });
       return;
     }
+    const started = generation;
     emit({ status: "checking", candidate: null, links: [] });
     const entries = [];
     for (const channel of channels) {
-      if (lifecycle.signal.aborted) return;
+      if (lifecycle.signal.aborted || view.channel !== "github" || started !== generation) return;
       const entry = await readChannel(channel);
       if (entry) entries.push(entry);
     }
-    if (lifecycle.signal.aborted) return;
+    if (lifecycle.signal.aborted || started !== generation) return;
     const checkedAt = now();
     const { best } = select(entries, result.best || []);
     const failures = entries.length ? 0 : Math.min((result.failures || 0) + 1, RETRY.length);
@@ -184,7 +191,7 @@ export function createUpdates({
 
   function check({ manual = false } = {}) {
     if (inFlight) return inFlight;
-    if (!supported || !channels.length || lifecycle.signal.aborted) return Promise.resolve(view);
+    if (view.channel !== "github" || !supported || !channels.length || lifecycle.signal.aborted) return Promise.resolve(view);
     const requestedAt = now();
     const previousCheck = result.checkedAt;
     if (manual && requestedAt - lastManual < 10000) return Promise.resolve(view);
@@ -220,6 +227,19 @@ export function createUpdates({
       return () => listeners.delete(listener);
     },
     check,
+    async setChannel(id) {
+      await ready;
+      if (lifecycle.signal.aborted) return;
+      if (updateChoice(id).id !== id) throw new Error("未知更新渠道");
+      await store.set(CHANNEL_KEY, id);
+      win.clearTimeout(timer);
+      generation++;
+      cancelRead?.();
+      lastManual = -Infinity;
+      if (view.status === "checking") show(result);
+      emit({ channel: id });
+      wake();
+    },
     async setAuto(enabled) {
       await ready;
       if (lifecycle.signal.aborted) return;
@@ -230,7 +250,7 @@ export function createUpdates({
       if (!auto) win.clearTimeout(timer);
     },
     getInstallLink(id) {
-      if (lifecycle.signal.aborted || !view.checkedAt || view.checkedAt > now() || now() - view.checkedAt >= DAY) return null;
+      if (view.channel !== "github" || lifecycle.signal.aborted || !view.checkedAt || view.checkedAt > now() || now() - view.checkedAt >= DAY) return null;
       return view.links.find((link) => link.id === id)?.url ?? null;
     },
     destroy() {

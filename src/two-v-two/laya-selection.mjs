@@ -173,18 +173,21 @@ function visibleRenderers(panel) {
     : [];
 }
 
-function panelCandidates(renderers, selectable) {
+function panelCandidates(renderers, selectable, previews = []) {
   const result = new Map();
   for (const item of renderers) {
-    if (selectable && (item.CanSelect === false || item.isBan === true))
-      continue;
+    if (selectable && item.isBan === true) continue;
     const card = character(
       item.CharacterId ??
         item.Card?.CardId ??
         item.GeneralCard?.CardId ??
         item.GeneralID,
     );
-    if (card) result.set(card.id, { card, view: item });
+    if (!card) continue;
+    // A preview can temporarily disable the card for clicks. Only a confirmed
+    // lock removes it from the shared recommendations.
+    if (selectable && item.CanSelect === false && !previews.includes(card.id)) continue;
+    result.set(card.id, { card, view: item });
   }
   return [...result.values()];
 }
@@ -227,10 +230,12 @@ function seatCandidates({
   self,
   shared,
   selectedId,
+  previews,
 }) {
   const candidates = panelCandidates(
     renderers,
     shared ? !confirmed : self && !confirmed,
+    previews,
   );
   const selectedView = onScreen(seatUI) ? seatUI.generalUI : null;
   const chosen =
@@ -279,16 +284,22 @@ function readLayout(
     const projection = createAvatarProjection(laya, document);
     if (!projection) return null;
     const cache = new Map();
-    function rect(view) {
+    function rect(view, options) {
       if (!view) return null;
       try {
+        if (options) return projection.project(view, options);
         if (!cache.has(view)) cache.set(view, projection.project(view));
         return cache.get(view);
       } catch {
         return null;
       }
     }
-    const reserved = [rect(windowNode.countDownUI)].filter(Boolean);
+    const countdown = rect(windowNode.countDownUI);
+    const reserved = [countdown].filter(Boolean);
+    const orderMap = shared ? [rect(windowNode.orderView), rect(windowNode.orderTip)].find(
+      r => r && r.x + r.width < projection.canvas.rect.x + projection.canvas.rect.width * .32 &&
+        r.width >= projection.canvas.rect.width * .06 && r.height >= projection.canvas.rect.height * .06,
+    ) : null;
     const renderers = [...new Set([...self.renderers, ...teammate.renderers])];
     for (const view of renderers)
       reserved.push(
@@ -298,14 +309,27 @@ function readLayout(
           rect(view.clientRecommendTag),
         ].filter(Boolean),
       );
-    function rendererRect(view) {
+    // Only static images may derive dimensions from their graphics. A seat
+    // or avatar container would include the animated skin in getSelfBounds().
+    const fixed = { fixedSize: true };
+    const slot = { slot: true };
+    const imageSlot = { slot: true, image: true };
+    function rendererRect(view, allowBounds = true) {
       const general = view?.generalUI;
+      const avatar = general?.generalSkinAvatar;
       return (
-        rect(general?.optImg) || rect(general?.generalSkinAvatar) || rect(view)
+        rect(general?.optImg) ||
+        (onScreen(avatar) && rect(avatar.contentSp, fixed)) ||
+        rect(avatar, fixed) || rect(view, fixed) || (allowBounds && rect(view))
       );
     }
     function selectedRect(view) {
-      return rect(view?.generalSkinAvatar) || rect(view?.optImg);
+      const avatar = view?.generalSkinAvatar;
+      return (
+        (onScreen(avatar) && rect(avatar.contentSp, fixed)) ||
+        rect(view?.optImg) ||
+        rect(avatar, fixed)
+      );
     }
     function anchors(candidates) {
       return candidates.flatMap(({ card, view, lockedView }) => {
@@ -313,153 +337,225 @@ function readLayout(
         return bounds ? [{ id: card.id, rect: bounds }] : [];
       });
     }
-    function occupied(seat) {
-      const cards = seat.renderers.map(rendererRect).filter(Boolean);
-      const selected = selectedRect(seat.selectedView);
-      if (selected) cards.push(selected);
-      return cards;
-    }
     const selfAnchors = anchors(self.candidates);
     const teammateAnchors = anchors(teammate.candidates);
-    if (shared) {
-      const seats = [windowNode.selfSeatUI, windowNode.partnerSeatUI];
-      const portraits = seats
-        .map((ui) => selectedRect(ui?.generalUI) || rect(ui))
-        .filter(Boolean)
-        .sort((a, b) => a.x - b.x);
-      const [left, right] = portraits;
+    const sharedAnchors = shared ? anchors(panelCandidates(renderers, false)) : [];
+    let rowControls;
+    function readCenter() {
+      const seatSlots = [windowNode.selfSeatUI, windowNode.partnerSeatUI];
       const canvas = projection.canvas.rect;
-      const gap = left && right && left.x + left.width < right.x;
-      const identity = seats.flatMap((ui) => [
-        ui?.nameBg,
-        ui?.nameLabel,
-        ui?.seatNumTxt,
-        ui?.officialTag,
-      ]);
+      function cardFace(ui, options) {
+        const avatar = ui?.generalUI?.generalSkinAvatar;
+        const image = options === slot ? imageSlot : undefined;
+        return (
+          ((options === slot || onScreen(avatar)) && rect(avatar?.contentSp, options)) ||
+          rect(ui?.generalUI?.optImg, image) ||
+          rect(ui?.generalUI?.generalBg, image) ||
+          rect(avatar, options)
+        );
+      }
+      function seatFrame(ui) {
+        return (
+          rect(ui?.bg, imageSlot) ||
+          cardFace(ui, slot) ||
+          rect(ui, slot)
+        );
+      }
+      function cardRects(seat) {
+        return seat.renderers.map((view) => rendererRect(view)).filter(Boolean);
+      }
+      function gapBetween(first, second, allowTouch = false) {
+        if (!first.length || !second.length) return null;
+        const sides = [first, second]
+          .map((boxes) => ({
+            left: Math.min(...boxes.map(({ x }) => x)),
+            right: Math.max(...boxes.map(({ x, width }) => x + width)),
+          }))
+          .sort((a, b) => a.left - b.left);
+        const left = sides[0].right;
+        const width = sides[1].left - left;
+        return width > 0 || (allowTouch && width === 0) ? { left, width } : null;
+      }
+      // Artwork containers have reliable declared dimensions even when the
+      // outer seat Sprite is auto-sized or includes extra hit areas.
+      let frames = seatSlots.map(seatFrame);
+      const ownCards = shared
+        ? renderers.map((view) => rendererRect(view)).filter(Boolean)
+        : cardRects(self);
+      const allyCards = shared ? ownCards : cardRects(teammate);
+      const opening = (pair) => pair.every(Boolean) ? gapBetween([pair[0]], [pair[1]]) : null;
+      let portraitGap = opening(frames);
+      if (!portraitGap || portraitGap.width < 124) {
+        // Some backgrounds include both the portrait and the wide nameplate.
+        const faces = seatSlots.map((ui) => cardFace(ui, slot));
+        const faceGap = opening(faces);
+        if (faceGap && faceGap.width >= 124) {
+          frames = faces;
+          portraitGap = faceGap;
+        } else {
+          portraitGap = null;
+        }
+      }
+      const row = shared ? ownCards : [...ownCards, ...allyCards];
+      if (!row.length) return null;
+      // On the shared screen a single horizontal row is enough to locate the
+      // playfield, even if neither seat has a usable size during selection.
+      const rowFallback = shared && !portraitGap;
+      let gap = portraitGap;
+      if (rowFallback) {
+        const widths = row.map((card) => card.width).sort((a, b) => a - b);
+        const unit = widths[Math.floor(widths.length / 2)];
+        // The physical row is offset by several pixels on the 1630-wide
+        // sample. Don't follow its outermost cards as they appear/disappear.
+        const width = Math.round(Math.min(188, Math.max(124, unit * 1.75)));
+        const mid = canvas.x + canvas.width / 2;
+        gap = { left: mid - width / 2, width };
+      }
+      const unitX = canvas.width / (projection.canvas.width === 1630 ? 1630 : 1600);
+      const unitY = canvas.height / (projection.canvas.height === 1032 ? 1032 : 900);
+      const mid = canvas.x + canvas.width / 2;
+      const standard = shared ? row.length >= 5 :
+        ownCards.length >= 4 && allyCards.length >= 4 &&
+        Math.max(...row.map(r => r.y)) - Math.min(...row.map(r => r.y)) > 120 * unitY;
+      gap ??= gapBetween(ownCards, allyCards, true);
+      if (!gap && standard) gap = { left: mid - 100 * unitX, width: 200 * unitX };
+      if (!gap) return null;
+      const x = gap.left + gap.width / 2;
+      const rowTop = standard
+        ? row.map(r => r.y).sort((a,b) => a-b)[Math.floor(row.length / 4)]
+        : Math.min(...row.map(({ y }) => y));
+      const top = portraitGap
+        ? Math.min(...frames.map(({ y }) => y))
+        : canvas.y + (rowTop - canvas.y) / 4;
+      const bottom = rowFallback ? rowTop : portraitGap
+        ? Math.max(rowTop, ...frames.map(({ y, height }) => y + height))
+        : Math.max(...row.map(({ y, height }) => y + height));
+      const seats = seatSlots.filter(onScreen);
+      const portraits = seats
+        .map((ui) => {
+          if (!rowFallback)
+            return cardFace(ui, fixed) || rect(ui.bg) || rect(ui, fixed);
+          // An overlapping outer container is not a reliable card boundary.
+          // Keep identifiable card faces and all controls as hard obstacles.
+          const avatar = ui.generalUI?.generalSkinAvatar;
+          return (onScreen(avatar) && rect(avatar.contentSp, fixed)) ||
+            rect(ui.generalUI?.optImg) || rect(ui.generalUI?.generalBg);
+        })
+        .filter(Boolean);
+      const textRect = (view) => rect(view, { text: true });
       const tableSeats = tableScene?.seatContainer?.seatUIs;
       const sideControls = Array.isArray(tableSeats)
         ? tableSeats
             .slice(0, 4)
+            .filter(onScreen)
             .flatMap((ui) => [
-              ui?.seatAvatar,
-              ui?.otherTopManager?.playerNameBg,
-              ui?.otherTopManager?.playerNameTxt,
-              ui?.otherTopManager?.seatIndexText,
-              ui?.otherTopManager?.peakGameTitleBg,
-              ui?.otherTopManager?.peakGameTitleWord,
+              rect(ui.seatAvatar),
+              rect(ui.otherTopManager?.playerNameBg),
+              textRect(ui.otherTopManager?.playerNameTxt),
+              textRect(ui.otherTopManager?.seatIndexText),
+              rect(ui.otherTopManager?.peakGameTitleBg),
+              rect(ui.otherTopManager?.peakGameTitleWord),
+              textRect(ui.otherTopManager?.peakGameTitleText),
             ])
+            .filter(Boolean)
         : [];
-      const identityRects = identity.map(rect).filter(Boolean);
-      const row = renderers.map(rendererRect).filter(Boolean);
-      const regions = [];
-      const lane = (x, y, width, height) => {
-        if (
-          width > 0 &&
-          height > 0 &&
-          [x, y, width, height].every(Number.isFinite)
-        )
-          regions.push({ x, y, width, height });
-      };
-      const foot = Math.max(
-        ...portraits.concat(identityRects).map(({ y, height }) => y + height),
-      );
-      const rowTop = Math.min(...row.map(({ y }) => y));
-      const portraitMidY = gap
-        ? (Math.max(left.y, right.y) +
-            Math.min(left.y + left.height, right.y + right.height)) / 2
-        : null;
-      if (gap && row.length) {
-        const top = canvas.y + 34;
-        lane(
-          left.x + left.width,
-          top,
-          right.x - left.x - left.width,
-          rowTop - top,
-        );
-      }
-      if (portraits.length && row.length)
-        lane(
-          canvas.x + canvas.width * 0.2,
-          foot,
-          canvas.width * 0.6,
-          rowTop - foot,
-        );
-      if (row.length) {
-        const rowBottom = Math.max(...row.map(({ y, height }) => y + height));
-        const actionTop = Math.min(
-          ...[rect(windowNode.tipTxt), rect(windowNode.countDownUI)]
-            .filter((item) => item && item.y >= rowBottom)
-            .map(({ y }) => y),
-        );
-        lane(
-          canvas.x + canvas.width * 0.15,
-          rowBottom,
-          canvas.width * 0.7,
-          actionTop - rowBottom,
-        );
-      }
       const controls = [
-        windowNode.orderTip,
-        windowNode.tipTxt,
-        windowNode.brotherDesc,
-        windowNode.selfSeatUI?.confirmBtn,
-        windowNode.selfSeatUI?.confirmTag,
-        windowNode.partnerSeatUI?.confirmTag,
-        ...renderers.flatMap((view) => [view.selectTag, view.brotherTag]),
+        orderMap,
+        rect(windowNode.orderTip),
+        textRect(windowNode.tipTxt),
+        textRect(windowNode.brotherDesc),
+        ...seats.flatMap((ui) => [
+          rect(ui.nameBg),
+          textRect(ui.nameLabel),
+          textRect(ui.seatNumTxt),
+          rect(ui.officialTag),
+          textRect(ui.bgLabel),
+          rect(ui.confirmBtn),
+          rect(ui.confirmTag),
+          rect(ui.selectingTag),
+          rect(ui.generalUI?.confirmBtn),
+          rect(ui.generalUI?.confirmTag),
+          rect(ui.generalUI?.recommendTag),
+        ]),
       ];
-      reserved.push(
-        ...identityRects,
-        ...controls.concat(sideControls).map(rect).filter(Boolean),
-      );
+      const ribbons = renderers.flatMap(view => [rect(view.selectTag), rect(view.brotherTag)]).filter(Boolean);
+      // A selection sprite can include an invisible hit area below the card.
+      // Keep the entire bounds for the ranking, but limit label clearance to
+      // the visible row and the small overhang of the selected-card border.
+      const rowBottom = Math.max(...row.map(r => r.y + r.height));
+      const visibleRibbons = ribbons.map(r =>
+        r.y < rowBottom && r.y + r.height > rowBottom + (rowBottom - rowTop) / 2
+          ? { ...r, height: rowBottom - r.y + 4 } : r);
+      if (shared) {
+        reserved.push(...visibleRibbons);
+        rowControls = [countdown, textRect(windowNode.tipTxt), ...visibleRibbons]
+          .filter(r => r && r.height < (rowBottom - rowTop) * 1.5);
+      }
+      const protectedControls = [...controls.filter(Boolean), ...sideControls];
+      if (shared) reserved.push(...protectedControls);
+      const obstacles = [...new Set([
+        ...portraits,
+        ...row,
+        ...ribbons,
+        ...reserved,
+        ...protectedControls,
+      ])];
+      // The shared playfield is 1600x900 inside a potentially letterboxed
+      // canvas. Anchor both side panels to the card row, not the browser.
+      // The 10-card and 7+7 layouts have fixed blank areas relative to the
+      // first row. Scene-seat containers and effects can span that empty space.
+      const rankBox = standard ? {
+        x: mid + (shared ? 510 : 0) * unitX,
+        y: rowTop - (shared ? 342 : 274) * unitY,
+        width: (shared ? 224 : 200) * unitX,
+        height: (shared ? 246 : 210) * unitY,
+        limit: rowTop - 54 * unitY,
+        controls: [countdown, ...seats.flatMap(ui => [
+          rect(ui.confirmBtn), rect(ui.generalUI?.confirmBtn),
+          rect(ui.nameBg), rect(ui.officialTag),
+        ])].filter(r => r && r.height <= 130 * unitY && r.width <= 850 * unitX),
+      } : null;
+      const side = shared ? {
+        map: orderMap || { x: mid - 730 * unitX, y: rowTop - 482 * unitY,
+          width: 184 * unitX, height: 154 * unitY },
+        right: { kind: "right", x: mid + 345 * unitX, width: 425 * unitX,
+          y: Math.max(canvas.y + 8, rowTop - 475 * unitY),
+          bottom: rowTop - 50 * unitY, top: rowTop - 395 * unitY },
+      } : null;
       return {
-        canvas: projection.canvas,
-        poolKind: "shared",
-        self: selfAnchors,
-        teammate: teammateAnchors,
-        shared: anchors(panelCandidates(renderers, false)),
-        reserved,
-        center: renderers.length
-          ? {
-              x: gap
-                ? (left.x + left.width + right.x) / 2
-                : canvas.x + canvas.width / 2,
-              regions,
-              portraitMidY,
-              obstacles: [
-                ...new Set([
-                  ...portraits,
-                  ...seats.map(rect).filter(Boolean),
-                  ...row,
-                  ...reserved,
-                ]),
-              ],
-            }
-          : null,
+        x,
+        top,
+        ...(rankBox ? { rankBox } : {}),
+        ...(shared ? { side } : {
+          portraitMidY: portraitGap
+            ? frames.reduce((sum, r) => sum + r.y + r.height / 2, 0) / 2
+            : canvas.y + (rowTop - canvas.y) * .42,
+        }),
+        ...(shared ? { anchor: rowFallback ? "shared-row" : "portraits" } : {}),
+        regions: [
+          {
+            kind: "between-portraits",
+            x: gap.left,
+            y: canvas.y,
+            width: gap.width,
+            height: bottom - canvas.y,
+          },
+          // A narrow gap in the bottom row does not constrain the space above it.
+          ...(!shared && !portraitGap && rowTop > canvas.y
+            ? [{ kind: "above-candidates", x: canvas.x, y: canvas.y,
+                width: canvas.width, height: rowTop - canvas.y }]
+            : []),
+        ],
+        obstacles,
       };
     }
-    const sides = [occupied(self), occupied(teammate)];
-    let center = null;
-    if (sides.every((side) => side.length)) {
-      const ranges = sides
-        .map((side) => ({
-          min: Math.min(...side.map(({ x }) => x)),
-          max: Math.max(...side.map(({ x, width }) => x + width)),
-        }))
-        .sort((a, b) => a.min - b.min);
-      const left = ranges[0].max;
-      const right = ranges[1].min;
-      if (left < right) {
-        center = {
-          x: (left + right) / 2,
-          obstacles: [...new Set([...sides.flat(), ...reserved])],
-        };
-      }
-    }
+    const center = renderers.length ? readCenter() : null;
     return {
       canvas: projection.canvas,
-      poolKind: "split",
+      poolKind: shared ? "shared" : "split",
       self: selfAnchors,
       teammate: teammateAnchors,
+      ...(shared ? { shared: sharedAnchors, rowControls } : {}),
       reserved,
       center,
     };
@@ -511,7 +607,7 @@ export function readLayaSelection(
     // absolute seat. HappyTeamSeatUI.Seat is a write-only setter.
     const teammateSeat =
       seatOf(teammateUI) ??
-      (shared && selfSeat !== null && onScreen(teammateUI)
+      (shared && selfSeat !== null
         ? 5 - selfSeat
         : null);
     const paired =
@@ -554,17 +650,22 @@ export function readLayaSelection(
             paired &&
             (node.partnerConfirm === true || teammateUI?.isConfirm === true),
         };
+    const previews = shared && !ownPick.confirmed && !allyPick.confirmed
+      ? [ownPick, allyPick].map(pick => character(pick.selectedId)?.id).filter(Boolean)
+      : [];
     const self = seatCandidates({
       renderers: selfRenderers,
       seatUI: selfUI,
       self: true,
       shared,
+      previews,
       ...ownPick,
     });
     const teammate = seatCandidates({
       renderers: teammateRenderers,
       seatUI: (shared || paired) && teammateUI,
       shared,
+      previews,
       ...allyPick,
     });
     if (shared) {
@@ -593,7 +694,7 @@ export function readLayaSelection(
         teammate: teammate.candidates.map(({ card }) => card),
         ...(shared
           ? {
-              shared: panelCandidates(selfRenderers, true).map(
+              shared: panelCandidates(selfRenderers, true, previews).map(
                 ({ card }) => card,
               ),
               previews: {
@@ -650,6 +751,12 @@ export function readLayaSelection(
                   teammate: allyPick.tagged,
                 },
                 projectionReady: Boolean(result.layout),
+                ranking: {
+                  anchor: result.layout?.center?.anchor ?? "unavailable",
+                  width: result.layout?.center?.regions[0]?.width ?? 0,
+                  height: result.layout?.center?.regions[0]?.height ?? 0,
+                  cards: result.layout?.shared?.length ?? 0,
+                },
               },
             }
           : {}),

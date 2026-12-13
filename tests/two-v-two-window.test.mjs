@@ -110,6 +110,7 @@ test("自动识别完整选将时弹出浮窗、显示胜率并支持排序和�
     assert.equal(host.hidden, false);
     assert.equal(host.dataset.theme, "light");
     assert.match(ui.querySelector(".month").textContent, /2026年11月/);
+    assert.equal(ui.querySelector(".source").textContent, "数据来源：《22组阵胜率》2026年11月");
     assert.match(ui.querySelector(".selection").textContent, /模式 8 · 先手/);
     assert.match(ui.querySelector(".selection").textContent, /己方 1 号位/);
     assert.match(ui.querySelector(".selection").textContent, /奇数位/);

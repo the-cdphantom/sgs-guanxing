@@ -14,6 +14,11 @@ from openpyxl import load_workbook
 HEADERS = ("先后手", "奇数位武将", "偶数位武将", "胜场", "总场", "胜率")
 ORDERS = {"先手": 0, "后手": 1}
 ROOT = Path(__file__).resolve().parent.parent
+# 月表名与玩家核准的正式编号。普通曹植、界曹植保留各自的统计名。
+PREFERRED_IDS = {
+    "乐曹植": 1341, "伍孚": 1724, "张梁": 445, "张郃": 51,
+    "荀勖": 1729, "蔡邕": 423, "谋胡烈": 1741,
+}
 
 
 def clean(value):
@@ -73,6 +78,7 @@ def read_config(path):
     }
     names = defaultdict(set)
     runtime_names = {}
+    trials = set()
     ids = set()
     for row in generals:
         gid = int(row["GeneralID"])
@@ -85,7 +91,9 @@ def read_config(path):
         full = prefix + base if base and prefix and not base.startswith(prefix) else base
         item_name = clean(items.get(int(row.get("GeneralItemId") or 0)))
         if gid in characters:
-            runtime_names[gid] = (item_name or full, bool(item_name and 5 in (row.get("InRuleType") or [])))
+            runtime_names[gid] = (item_name or full, bool(item_name and 5 in (row.get("InRuleType") or [])), full)
+            if base.endswith("·体验"):
+                trials.add(gid)
         for name in (base, full, item_name,
                      clean(characters.get(gid))):
             if name:
@@ -98,7 +106,29 @@ def read_config(path):
             label = clean(row.get(name_field))
             if re.search(r"2v2|欢乐成双", label, re.I) and row.get("ModeID"):
                 modes[int(row["ModeID"])] = label
-    return source["hash"], names, ids, modes, runtime_names
+    return source["hash"], names, ids, modes, runtime_names, trials
+
+
+def resolve_playable(names, candidates, runtime_names, trials, by_id):
+    """保留已有归属。只在月表同名、可用于 2v2 的未占用编号中消歧。"""
+    reserved_names = {label for labels in by_id.values() for label in labels}
+    available = defaultdict(set)
+    for gid, (label, playable, _) in runtime_names.items():
+        if (playable and label in names and label not in reserved_names
+                and gid in candidates[label] and gid not in by_id):
+            available[label].add(gid)
+    matches = {}
+    for label, ids in available.items():
+        # “·体验”来自配置原名。道具显示名常把这个后缀去掉。
+        choices = ids - trials if len(ids) > 1 else ids
+        if label in PREFERRED_IDS:
+            preferred = PREFERRED_IDS[label]
+            if preferred in choices:
+                matches[label] = [preferred]
+        elif len(choices) == 1 or (choices and all(runtime_names[i][2] == label for i in choices)):
+            # 多个编号只有在道具名、带前缀的配置原名都与月表名一致时才共用一行。
+            matches[label] = sorted(choices)
+    return matches
 
 
 def json_bytes(value):
@@ -119,7 +149,7 @@ def make_month(path, sheet_month, snapshot, alias_file):
     raw = read_results(path)
     names = sorted({name for _, odd, even, _, _ in raw for name in (odd, even)})
     name_index = {name: index for index, name in enumerate(names)}
-    config_hash, candidates, public_ids, modes, runtime_names = read_config(snapshot)
+    config_hash, candidates, public_ids, modes, runtime_names, trials = read_config(snapshot)
     overrides = json.loads(alias_file.read_text(encoding="utf-8")) if alias_file else {}
     if not isinstance(overrides, dict):
         raise ValueError("审阅别名必须是以月表武将名为键的 JSON 对象")
@@ -153,16 +183,9 @@ def make_month(path, sheet_month, snapshot, alias_file):
     conflicts = [{"id": gid, "names": sorted(by_id[gid])} for gid in sorted(conflict_ids)]
     safe_id_map = {gid: name_index[next(iter(labels))] for gid, labels in sorted(by_id.items())
                    if gid not in conflict_ids}
-    # Only choose a supplemental ID when the official display label points to one playable 2v2 item.
-    playable_labels = defaultdict(list)
-    for gid, (label, playable) in runtime_names.items():
-        if playable and label in name_index:
-            playable_labels[label].append(gid)
-    runtime_id_map = {}
-    for label, gids in playable_labels.items():
-        if (len(gids) == 1 and label not in overrides and gids[0] not in by_id
-                and gids[0] in candidates[label]):
-            runtime_id_map[gids[0]] = name_index[label]
+    matches = resolve_playable(name_index, candidates, runtime_names, trials, by_id)
+    runtime_id_map = {gid: name_index[label] for label, ids in matches.items() for gid in ids}
+    unresolved = [row for row in review if row["name"] not in matches and not row["resolvedIds"]]
     rows = sorted((order, name_index[odd], name_index[even], wins, total)
                   for order, odd, even, wins, total in raw)
     data = gzip.compress(json_bytes({"schema": 1, "rows": rows}), compresslevel=9, mtime=0)
@@ -182,13 +205,13 @@ def make_month(path, sheet_month, snapshot, alias_file):
         "nameStatus": dict(sorted(Counter(lookup_status.values()).items())),
         "names": names,
         "idToNameIndex": {**safe_id_map, **runtime_id_map},
-        "runtimeCharacters": {gid: [gid, label or None] for gid, (label, _) in runtime_names.items()},
-        "runtimeResolved": len(runtime_id_map),
+        "runtimeCharacters": {gid: [gid, label or None] for gid, (label, _, _) in runtime_names.items()},
+        "runtimeResolved": len(matches),
         "publicGeneralIds": sorted(public_ids),
         "publicGeneralNames": sorted(set(candidates) | set(names)),
         "modes": modes,
     }
-    return manifest, data, {"month": sheet_month, "unresolvedNames": review, "conflictingIds": conflicts,
+    return manifest, data, {"month": sheet_month, "unresolvedNames": unresolved, "conflictingIds": conflicts,
                             "runtimePlayableMatches": {gid: names[index] for gid, index in sorted(runtime_id_map.items())}}
 
 
@@ -208,7 +231,7 @@ def main():
     atomic_write(target / f"mapping-review-{args.month}.json", json_bytes(review) + b"\n")
     atomic_write(target / "manifest.json", json_bytes(manifest) + b"\n")
     print(json.dumps({key: manifest[key] for key in (
-        "month", "rows", "wins", "matches", "over50", "gzipBytes", "nameStatus", "payload",
+        "month", "rows", "wins", "matches", "over50", "gzipBytes", "nameStatus", "runtimeResolved", "payload",
     )}, ensure_ascii=False))
 
 

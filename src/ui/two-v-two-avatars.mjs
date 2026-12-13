@@ -8,7 +8,8 @@ const CSS = `:host{display:block;pointer-events:none}
 .label,.highlight,.detail{pointer-events:none;box-sizing:border-box}
 .label{position:absolute;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:4px;padding:1px 5px;border:1px solid #c8a45a;border-radius:4px;background:rgba(43,30,19,.93);color:#f4e7c7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 2px 8px #0008}
 .label b{font-weight:600;color:#f4e7c7;min-width:0;overflow:hidden;text-overflow:ellipsis}.label .rate{color:#e7c77d;font-size:10px;flex-shrink:0}.label small{font-size:10px;color:#c9b48a;overflow:hidden;text-overflow:ellipsis}
-.label.wrapped{flex-direction:column;align-items:flex-start;justify-content:center;white-space:normal;height:auto}.label.wrapped b{white-space:normal;overflow:visible;text-overflow:clip;word-break:break-word;line-height:1.35}.label.wrapped .rate{margin-top:1px}
+.label.tight{gap:2px;padding-inline:2px}.label.tight b{font-size:10px}
+.label.wrapped{flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;white-space:normal;height:auto}.label.wrapped b{white-space:normal;overflow:visible;text-overflow:clip;word-break:break-word;line-height:1.35}.label.wrapped .rate{margin-top:1px}
 .label.stacked{flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;height:auto;white-space:normal}.label.stacked b{width:100%;white-space:normal;overflow:visible;text-overflow:clip;word-break:break-word}.label.stacked small{width:100%}
 .label.best{border-color:#f0cf7a;color:#ffe9ad;box-shadow:0 0 0 1px #f0cf7a66,0 0 10px #d9a44166,0 2px 8px #0008}
 .label.muted{color:#c9b48a;border-style:dashed}.label.muted .rate{color:#c9b48a}
@@ -20,8 +21,14 @@ const CSS = `:host{display:block;pointer-events:none}
 .top5 ol{list-style:none;margin:0;padding:0}.top5 li{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;column-gap:4px;height:20px;font-size:11px;line-height:20px;white-space:nowrap;border-radius:3px;padding:0 2px}.top5 li.active{background:rgba(231,199,125,.18)}
 .top5 .rank{color:#c9b48a;text-align:right;font-size:10px}.top5 .names{overflow:hidden;text-overflow:ellipsis;min-width:0}.top5 .names b{font-weight:600;color:#f4e7c7}.top5 .names i{font-style:normal;color:#c9b48a;margin:0 3px;font-size:10px}.top5 .metrics{display:flex;justify-content:flex-end;gap:4px;min-width:0}.top5 .rate{color:#e7c77d;text-align:right;font-variant-numeric:tabular-nums}.top5 .games{color:#c9b48a;text-align:right;font-size:10px;font-variant-numeric:tabular-nums}.top5 .empty{font-size:11px;color:#c9b48a;line-height:20px}
 .top5.multiline li{grid-template-columns:16px minmax(0,1fr);grid-template-rows:auto auto;row-gap:1px;height:auto;min-height:32px;padding:1px 2px;align-items:start}.top5.multiline .names{grid-column:2;white-space:normal;overflow:visible;text-overflow:clip;word-break:break-word;line-height:16px}.top5.multiline .metrics{grid-column:2;justify-content:flex-end;line-height:16px}
-.top5.compact{padding:4px 6px}.top5.compact h4{font-size:11px;line-height:15px;margin-bottom:2px}.top5.compact.multiline li{min-height:28px;row-gap:0;padding:0 2px}.top5.compact.multiline .names,.top5.compact.multiline .metrics{line-height:14px}
+.top5.compact{padding:3px 6px}.top5.compact h4{font-size:10px;line-height:12px;margin-bottom:2px}.top5.compact .names,.top5.compact .metrics{font-size:10px;line-height:12px}.top5.compact.multiline li{min-height:24px;row-gap:0;padding:0 1px}.top5.compact.multiline .names,.top5.compact.multiline .metrics{line-height:12px}
+.top5.compact.multiline .rank{line-height:12px}
 .mode{position:absolute;left:50%;top:6px;transform:translateX(-50%);max-width:calc(100vw - 16px);padding:2px 9px;border:1px solid #c8a45a;border-radius:999px;background:rgba(35,24,15,.94);color:#f4e7c7;font-size:11px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 3px 12px #0008;pointer-events:none}
+.mode.side{box-sizing:border-box;padding:5px 3px;border-radius:6px;white-space:normal;text-align:center;line-height:1.6}
+.mode.side strong{display:block;color:#ffe1a0;font-size:12px}.mode.side small{display:block;color:#d7bb8d}
+.top5.side:not(.compact) h4{padding-bottom:4px;border-bottom:1px solid #c8a45a59}
+.top5.side:not(.compact):not(.multiline) li{height:24px;font-size:12px}
+.top5.side li:nth-child(odd):not(.active){background:#e7c77d0c}
 `;
 
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
@@ -142,18 +149,34 @@ export function mountAvatarOverlay({
     return node;
   }
 
-  function place(rect, width, height) {
-    const candidates = [
-      { x: rect.x, y: rect.y + rect.height + 2 },
-      { x: rect.x, y: rect.y - height - 2 },
-      { x: rect.x, y: rect.y + rect.height - height - 2 },
-    ];
-    const obstacles = [
-      ...(layout?.self || []),
-      ...(layout?.teammate || []),
-      ...(layout?.shared || []),
-    ].map((item) => item.rect);
-    obstacles.push(...(layout?.reserved || []));
+  function place(rect, width, height, sharedRow) {
+    const candidates = [];
+    if (sharedRow) {
+      // Keep all ten labels below the same edge, even when one name wraps.
+      const x = clamp(rect.x + (rect.width - width) / 2, 4, win.innerWidth - width - 4);
+      const below = sharedRow.bottom + 2;
+      const above = sharedRow.top - height - 2;
+      const ys = new Set([below, above]);
+      for (const r of [...sharedRow.controls, ...labelRects]) {
+        if (!r || r.x >= x + width || r.x + r.width <= x) continue;
+        if (r.y + r.height >= sharedRow.bottom) ys.add(r.y + r.height + 2);
+        if (r.y <= sharedRow.top) ys.add(r.y - height - 2);
+      }
+      for (const y of [...ys].sort((a,b) =>
+        Math.abs(a - below) - Math.abs(b - below))) {
+        if (y >= below && y <= below + rect.height ||
+            y <= above && y >= above - rect.height) candidates.push({x, y});
+      }
+    } else {
+      candidates.push(
+        { x: rect.x, y: rect.y + rect.height + 2 },
+        { x: rect.x, y: rect.y - height - 2 },
+        { x: rect.x, y: rect.y + rect.height - height - 2 },
+      );
+    }
+    const obstacles = (sharedRow ? layout.shared :
+      [...(layout?.self || []), ...(layout?.teammate || [])]).map(item => item.rect);
+    obstacles.push(...(sharedRow?.controls || layout?.reserved || []));
     for (const candidate of candidates) {
       const box = { ...candidate, width, height };
       if (
@@ -166,7 +189,7 @@ export function mountAvatarOverlay({
       const blocked = obstacles.some(
         (obstacle) =>
           obstacle &&
-          obstacle !== rect &&
+          (sharedRow || obstacle !== rect) &&
           intersects(box, {
             x: obstacle.x - 1,
             y: obstacle.y - 1,
@@ -193,12 +216,11 @@ export function mountAvatarOverlay({
       selection.modeName ||
       result?.modeName ||
       (shared ? "2v2 组队共用将框" : "2v2 分将框");
-    const bits = [name];
-    if (selection.selfSeat != null) bits.push(`己方 ${selection.selfSeat} 号位`);
+    const seats = [];
+    if (selection.selfSeat != null) seats.push(`己方 ${selection.selfSeat} 号位`);
     if (selection.teammateSeat != null)
-      bits.push(`队友 ${selection.teammateSeat} 号位`);
-    if (selection.order)
-      bits.push(selection.order === "first" ? "先手" : "后手");
+      seats.push(`队友 ${selection.teammateSeat} 号位`);
+    const order = selection.order && (selection.order === "first" ? "先手" : "后手");
     const readiness =
       selection.readiness ||
       (!selection.order || !selection.selfSeat || !selection.teammateSeat
@@ -216,8 +238,25 @@ export function mountAvatarOverlay({
               : !result
                 ? "正在计算配阵…"
                 : "";
-    if (reason) bits.push(reason);
-    modeBadge.textContent = bits.join(" · ");
+    modeBadge.textContent = [name, ...seats, order, reason].filter(Boolean).join(" · ");
+    const map = shared && layout?.center?.side?.map;
+    modeBadge.classList.toggle("side", !!map);
+    modeBadge.removeAttribute("style");
+    if (map) {
+      const width = Math.min(win.innerWidth - 8, Math.max(146, map.width));
+      const x = clamp(map.x + map.width / 2, width / 2 + 4, win.innerWidth - width / 2 - 4);
+      const line = document.createElement("strong");
+      line.textContent = [name, order].filter(Boolean).join(" · ");
+      modeBadge.replaceChildren(line, seats.join(" · "));
+      if (reason) {
+        const note = document.createElement("small");
+        note.textContent = reason;
+        modeBadge.append(note);
+      }
+      modeBadge.style.width = width + "px";
+      modeBadge.style.left = x + "px";
+      modeBadge.style.top = Math.max(4, map.y + map.height + 8) + "px";
+    }
     modeBadge.hidden = false;
   }
 
@@ -349,6 +388,24 @@ export function mountAvatarOverlay({
         });
     }
 
+    const sharedRow = shared?.length ? {
+      top: Math.min(...shared.map(({ rect }) => rect.y)),
+      bottom: Math.max(...shared.map(({ rect }) => rect.y + rect.height)),
+      controls: layout.rowControls || layout.reserved || [],
+    } : null;
+    if (sharedRow) {
+      // Include protruding selection ribbons in the common baseline.
+      const edge = sharedRow.bottom;
+      for (const r of sharedRow.controls) {
+        if (r && r.y <= edge && r.y + r.height > edge && r.y + r.height <= edge + (edge - sharedRow.top) / 2 &&
+            shared.some(({ rect }) => intersects(rect, r)))
+          sharedRow.bottom = Math.max(sharedRow.bottom, r.y + r.height);
+      }
+      const ordered = shared.map(({rect}) => rect.x + rect.width / 2).sort((a,b) => a-b);
+      const pitch = Math.min(...ordered.slice(1).map((x,i) => x - ordered[i]));
+      if (pitch > 2) for (const item of descriptors)
+        if (!item.stacked) item.width = Math.min(item.width, Math.floor(pitch - 2));
+    }
     descriptors.sort((a, b) => Number(!!b.best) - Number(!!a.best));
     for (const descriptor of descriptors) {
       const node = makeLabel(descriptor);
@@ -358,12 +415,13 @@ export function mountAvatarOverlay({
       labelsLayer.append(node);
       if (!descriptor.stacked) {
         const parts = [node, ...node.querySelectorAll("b, .rate")];
-        const overflow = parts.some(
+        const overflow = () => parts.some(
           (part) =>
             part.scrollWidth > part.clientWidth + 1 ||
             part.scrollHeight > part.clientHeight + 1,
         );
-        if (overflow) {
+        if (sharedRow && overflow()) node.classList.add("tight");
+        if (overflow()) {
           node.classList.add("wrapped");
           node.style.height = "";
         }
@@ -376,8 +434,8 @@ export function mountAvatarOverlay({
             ? 40
             : 22;
       const box =
-        place(descriptor.rect, descriptor.width, height) ||
-        (descriptor.force
+        place(descriptor.rect, measured.width || Math.round(descriptor.width), height, sharedRow) ||
+        (descriptor.force && !sharedRow
           ? {
               x: clamp(
                 descriptor.rect.x,
@@ -410,7 +468,7 @@ export function mountAvatarOverlay({
   function renderTop5() {
     if (!top5) return;
     top5.hidden = true;
-    top5.classList.remove("multiline", "compact");
+    top5.classList.remove("multiline", "compact", "side");
     top5.replaceChildren();
     topRows = [];
     const pairs = Array.isArray(result?.topPairs)
@@ -476,219 +534,93 @@ export function mountAvatarOverlay({
       const badgeRect = modeBadge.getBoundingClientRect();
       if (badgeRect.width > 0 && badgeRect.height > 0) obstacles.push(badgeRect);
     }
-    const leftLimit = Math.max(canvas.x, 0) + 8;
-    const rightLimit = Math.min(canvas.x + canvas.width, win.innerWidth) - 8;
-    const topLimit = Math.max(canvas.y, 0) + 8;
-    const availableWidth = rightLimit - leftLimit;
-    if (availableWidth < 160) return;
-    const widthCandidates = [
-      320, 300, 280, 260, 240, 220, 208, 200, 192, 184, 176, 168, 160,
-    ].filter((candidate) => candidate <= availableWidth);
-    const centerRegions = Array.isArray(center.regions)
-      ? center.regions
-      : [];
-    const candidates = [];
-    for (const candidateWidth of widthCandidates) {
-      top5.classList.remove("multiline", "compact");
-      top5.style.width = candidateWidth + "px";
-      top5.style.left = "0px";
-      top5.style.top = "0px";
-      top5.hidden = false;
-      host.hidden = false;
-      top5.style.visibility = "hidden";
-      if (centerRegions.length && candidateWidth <= 200)
-        top5.classList.add("compact");
-      // 先按单行测量；任意名字溢出时改为「名字一行、胜率/场次一行」。
-      const overflow = [...top5.querySelectorAll(".names")].some(
-        (names) => names.scrollWidth > names.clientWidth + 1,
-      );
-      if (overflow) top5.classList.add("multiline");
-      const measuredCard = top5.getBoundingClientRect();
-      const candidateRowHeight = overflow ? 36 : 20;
-      const candidateHeight =
-        measuredCard.height > 0
-          ? measuredCard.height
-          : 36 + (pairs.length || 1) * candidateRowHeight;
-      if (
-        Math.min(canvas.y + canvas.height, win.innerHeight) -
-          candidateHeight -
-          8 >=
-        topLimit
-      )
-        candidates.push({
-          width: candidateWidth,
-          height: candidateHeight,
-          rowHeight: candidateRowHeight,
-          overflow,
-        });
-    }
-    function bandAt(y, height) {
-      const bandTop = y - 2,
-        bandBottom = y + height + 2;
-      const band = obstacles.filter(
-        (obstacle) =>
-          obstacle &&
-          obstacle.y < bandBottom &&
-          obstacle.y + obstacle.height > bandTop,
-      );
-      // 横跨中线的倒计时/信息条会完全挡住这个纵带。
-      if (
-        band.some(
-          (obstacle) =>
-            obstacle.x < center.x &&
-            obstacle.x + obstacle.width > center.x,
-        )
-      )
-        return null;
-      const bandLeft = Math.max(
-        leftLimit,
-        ...band
-          .filter((obstacle) => obstacle.x + obstacle.width <= center.x + 1)
-          .map((obstacle) => obstacle.x + obstacle.width),
-      );
-      const bandRight = Math.min(
-        rightLimit,
-        ...band
-          .filter((obstacle) => obstacle.x >= center.x - 1)
-          .map((obstacle) => obstacle.x),
-      );
-      return { left: bandLeft, right: bandRight };
-    }
-    let placed = null,
-      chosen = null,
-      rowHeight = 20;
-    if (centerRegions.length) {
-      outerRegion: for (const region of centerRegions) {
-        for (const candidate of candidates) {
-          const right = Math.min(region.x + region.width, rightLimit);
-          const left = Math.max(region.x, leftLimit);
-          const bottom = Math.min(
-            region.y + region.height,
-            Math.min(canvas.y + canvas.height, win.innerHeight),
-          );
-          const top = Math.max(region.y, topLimit);
-          const narrow = region === centerRegions[0] && candidate.width <= 200;
-          if (
-            right - left < candidate.width + (narrow ? 4 : 8) ||
-            bottom - top < candidate.height + 8
-          )
-            continue;
-          const x = clamp(
-            (left + right) / 2 - candidate.width / 2,
-            left + 4,
-            right - candidate.width - 4,
-          );
-          const ys = [
-            ...(region === centerRegions[0] &&
-            Number.isFinite(center.portraitMidY)
-              ? [center.portraitMidY - candidate.height / 2]
-              : []),
-            top + 4,
-            (top + bottom) / 2 - candidate.height / 2,
-            bottom - candidate.height - 4,
-          ].map((y) => clamp(y, top, bottom - candidate.height));
-          for (const y of new Set(ys)) {
-            const box = {
-              x,
-              y,
-              width: candidate.width,
-              height: candidate.height,
-            };
-            const blocked = obstacles.some(
-              (obstacle) =>
-                obstacle &&
-                intersects(
-                  {
-                    x: box.x - 2,
-                    y: box.y - 2,
-                    width: box.width + 4,
-                    height: box.height + 4,
-                  },
-                  obstacle,
-                ),
-            );
-            if (!blocked) {
-              placed = box;
-              chosen = candidate;
-              break outerRegion;
-            }          }
-        }
+    if (!Number.isFinite(center.x)) return;
+    const shared = layout.poolKind === "shared";
+    const rightPanel = shared && center.side?.right;
+    const regions = rightPanel ? [rightPanel] :
+      center.regions?.length ? [...center.regions] : [canvas];
+    const targetBox = center.rankBox;
+    if (targetBox) regions.unshift({
+      kind: shared ? "right" : "between-portraits",
+      fixed: true, x: targetBox.x - targetBox.width / 2 - 2,
+      width: targetBox.width + 4, y: targetBox.y - targetBox.height / 2,
+      bottom: Math.min(targetBox.limit, targetBox.y + targetBox.height / 2 + 2),
+    });
+    const preferred = Number.isFinite(center.top)
+      ? center.top
+      : canvas.y + canvas.height * 0.14;
+    const pad = 2;
+    const minWidth = 120;
+    const blockers = obstacles.filter(Boolean);
+    const names = [...top5.querySelectorAll(".names")];
+    top5.style.visibility = "hidden";
+    top5.hidden = host.hidden = false;
+    let placed = null, rowHeight = 20;
+
+    // Shared teams use the right panel. Split teams use the portrait gap.
+    search: for (const region of regions) {
+      const side = shared && region.kind === "right";
+      if (!side && region.kind && !["between-portraits", "above-candidates"].includes(region.kind)) continue;
+      top5.classList.toggle("side", side);
+      const activeBlockers = region.fixed ? targetBox.controls : blockers;
+      const left = Math.max(canvas.x, 0, region.x);
+      const right = Math.min(canvas.x + canvas.width, win.innerWidth, region.x + region.width);
+      const yMin = Math.max(canvas.y + 8, 8, region.y);
+      const bottom = Math.min(canvas.y + canvas.height, win.innerHeight, region.bottom ?? region.y + region.height) - pad;
+      const axis = region.fixed ? targetBox.x : side ? (left + right) / 2 : center.x;
+      const maxWidth = Math.min(320, Math.floor(2 * (Math.min(axis - left, right - axis) - pad)));
+      if (maxWidth < minWidth || bottom <= yMin) continue;
+      const widths = new Set([maxWidth, minWidth]);
+      if (maxWidth > 200) widths.add(200);
+      for (const rect of activeBlockers) {
+        const distance = Math.max(rect.x - axis, axis - rect.x - rect.width);
+        const width = Math.floor(2 * (distance - pad));
+        if (width >= minWidth && width < maxWidth) widths.add(width);
       }
-    } else {
-      // 先在中段（双大卡之间的空隙）找位置，宽高按该纵带的实际障碍计算；
-      // 实在放不下才尝试贴顶/贴底，避免下方 7 将框窄缝直接压死榜单。
-      outer: for (const edge of [false, true]) {
-        for (const candidate of candidates) {
-          const bottomLimit =
-            Math.min(canvas.y + canvas.height, win.innerHeight) -
-            candidate.height -
-            8;
-          const ys = (
-            edge
-              ? [topLimit, bottomLimit]
-              : [
-                  canvas.y + canvas.height * 0.14,
-                  canvas.y + canvas.height * 0.2,
-                  canvas.y + canvas.height * 0.28,
-                  canvas.y + canvas.height * 0.36,
-                  canvas.y + canvas.height * 0.42,
-                  (win.innerHeight - candidate.height) / 2,
-                ]
-          ).map((y) => clamp(y, topLimit, bottomLimit));
-          for (const y of new Set(ys)) {
-            const band = bandAt(y, candidate.height);
-            if (!band || band.right - band.left < candidate.width + 8) continue;
-            const x = clamp(
-              (band.left + band.right) / 2 - candidate.width / 2,
-              band.left + 4,
-              band.right - candidate.width - 4,
-            );
-            const box = {
-              x,
-              y,
-              width: candidate.width,
-              height: candidate.height,
-            };
-            const blocked = obstacles.some(
-              (obstacle) =>
-                obstacle &&
-                intersects(
-                  {
-                    x: box.x - 2,
-                    y: box.y - 2,
-                    width: box.width + 4,
-                    height: box.height + 4,
-                  },
-                  obstacle,
-                ),
-            );
-            if (!blocked) {
-              placed = box;
-              chosen = candidate;
-              break outer;
-            }
-          }
+      for (const width of [...widths].sort((a, b) => b - a)) {
+        const x = axis - width / 2;
+        top5.style.width = width + "px";
+        top5.classList.toggle("compact", width <= 200);
+        top5.classList.remove("multiline");
+        const wrap = names.some((node) => node.scrollWidth > node.clientWidth + 1);
+        top5.classList.toggle("multiline", wrap);
+        rowHeight = wrap ? 36 : 20;
+        const measuredHeight = top5.getBoundingClientRect().height ||
+          36 + (pairs.length || 1) * rowHeight;
+        // Keep the right panel's five-row footprint through locks and previews.
+        const height = region.fixed || (side && pairs.length < 5)
+          ? Math.max(measuredHeight, width <= 200 ? 142 : 162)
+          : measuredHeight;
+        const yMax = bottom - height;
+        if (yMax < yMin) continue;
+        const band = activeBlockers.filter((rect) =>
+          rect.x < x + width + pad && rect.x + rect.width > x - pad,
+        );
+        const target = region.fixed ? targetBox.y - height / 2 : side ? region.top ?? yMin :
+          !shared && Number.isFinite(center.portraitMidY)
+            ? center.portraitMidY - height / 2 : preferred;
+        const ys = new Set([clamp(target, yMin, yMax), yMin, yMax]);
+        for (const rect of band) {
+          ys.add(rect.y - height - pad);
+          ys.add(rect.y + rect.height + pad);
+        }
+        for (const y of [...ys].sort((a, b) => Math.abs(a - target) - Math.abs(b - target))) {
+          if (y < yMin || y > yMax) continue;
+          if (band.some((rect) => rect.y < y + height + pad && rect.y + rect.height > y - pad)) continue;
+          placed = { x, y, width };
+          break search;
         }
       }
     }
-    if (placed) {
-      top5.classList.toggle("multiline", chosen.overflow);
-      top5.classList.toggle(
-        "compact",
-        centerRegions.length > 0 && chosen.width <= 200,
-      );
-      top5.style.width = chosen.width + "px";
-      rowHeight = chosen.rowHeight;
-    }
+    top5.style.visibility = "";
+    top5.hidden = !placed;
     if (!placed) {
-      top5.hidden = true;
-      top5.style.visibility = "";
+      if (layout.poolKind === "shared" && modeBadge && !modeBadge.hidden)
+        modeBadge.textContent += " · 空间不足，可点「2v2 组阵」查看";
       return;
     }
-    top5.style.width = chosen.width + "px";
     top5.style.left = placed.x + "px";
     top5.style.top = placed.y + "px";
-    top5.style.visibility = "";
     const rows = [...top5.querySelectorAll("li")];
     const measured = rows.map((row) => row.getBoundingClientRect());
     topRows = rows.map((row, index) => ({
@@ -874,7 +806,10 @@ export function mountAvatarOverlay({
       return;
     }
     ensureHost();
-    if (!next.self?.length || !next.teammate?.length || !next.canvas?.rect) {
+    const hasAnchors = next.poolKind === "shared"
+      ? next.shared?.length && selectionState?.readiness !== "missing-seats"
+      : next.self?.length && next.teammate?.length;
+    if (!hasAnchors || !next.canvas?.rect) {
       result = null;
       lastKey = "";
       token++;

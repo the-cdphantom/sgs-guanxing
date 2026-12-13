@@ -67,11 +67,13 @@ function embeddedStrings(sources, official) {
     name: "embedded-stargazer-strings",
     setup(builder) {
       if (official) {
+        builder.onResolve({ filter: /\/assets\/2v2\/manifest\.json$/ }, () =>
+          ({ path: "lineups", namespace: "stargazer-cache" }));
         builder.onResolve({ filter: /^\.\.\/official-cache\.json$/ }, () =>
           ({ path: "official-cache", namespace: "stargazer-cache" }));
-        builder.onLoad({ filter: /.*/, namespace: "stargazer-cache" }, () => ({
+        builder.onLoad({ filter: /.*/, namespace: "stargazer-cache" }, ({ path }) => ({
           contents: 'import { unpackText } from "./src/embedded.mjs"; export default JSON.parse(unpackText(' +
-            JSON.stringify(official) + '));',
+            JSON.stringify(path === "lineups" ? compressed(JSON.stringify(lineups)) : official) + '));',
           loader: "js",
           resolveDir: root,
         }));
@@ -155,6 +157,12 @@ await build({
   absWorkingDir: root,
   entryPoints: ["src/entry/userscript.mjs"],
   outfile: "dist/yjcm-stargazer.user.js",
+  define: {
+    __COMMUNITY_IMAGE__: JSON.stringify("data:image/jpeg;base64," +
+      await fs.readFile(new URL("../assets/community.jpg", import.meta.url), "base64")),
+  },
+  charset: "utf8",
+  minifyIdentifiers: true,
   bundle: true,
   format: "iife",
   target,

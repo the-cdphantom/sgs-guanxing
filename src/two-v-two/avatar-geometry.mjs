@@ -106,13 +106,11 @@ export function createAvatarProjection(laya, document) {
   const scaleY = rect.height / canvas.height;
   return {
     canvas: { width: canvas.width, height: canvas.height, rect },
-    project(node) {
+    project(node, { text = false, fixedSize = false, slot = false, image = false } = {}) {
       if (
         !node ||
-        node.visible === false ||
         node.destroyed === true ||
-        node.drawed === false ||
-        node.alpha === 0
+        (!slot && (node.visible === false || node.drawed === false || node.alpha === 0))
       )
         return null;
       // Flat game renderers are drawn into an actual Sprite, and their render
@@ -121,16 +119,16 @@ export function createAvatarProjection(laya, document) {
         typeof node.localToGlobal === "function" ? node : node.render;
       if (
         sprite?.displayedInStage === false ||
-        sprite?.visible === false ||
+        (!slot && sprite?.visible === false) ||
         sprite?.destroyed === true ||
         typeof sprite?.localToGlobal !== "function"
       )
         return null;
-      const local =
+      let local =
         sprite === node
           ? positive(node.width) && positive(node.height)
             ? { x: 0, y: 0, width: node.width, height: node.height }
-            : node.getSelfBounds?.()
+            : !image && (fixedSize || slot) ? null : node.getSelfBounds?.()
           : {
               x: node.renderX,
               y: node.renderY,
@@ -144,6 +142,24 @@ export function createAvatarProjection(laya, document) {
         !positive(local.height)
       )
         return null;
+      if (text) {
+        // Laya can draw a centered player name wider than its layout box.
+        const { textWidth, textHeight, align, valign } = node;
+        const scaleX = sprite === node ? 1 : node.renderScaleX;
+        const scaleY = sprite === node ? 1 : node.renderScaleY;
+        const extraWidth = Math.max(
+          0, (positive(textWidth) ? textWidth * scaleX : 0) - local.width,
+        );
+        const extraHeight = Math.max(
+          0, (positive(textHeight) ? textHeight * scaleY : 0) - local.height,
+        );
+        local = {
+          x: local.x - extraWidth * (align === "right" ? 1 : align === "center" ? 0.5 : 0),
+          y: local.y - extraHeight * (valign === "bottom" ? 1 : valign === "middle" ? 0.5 : 0),
+          width: local.width + extraWidth,
+          height: local.height + extraHeight,
+        };
+      }
       const x = [],
         y = [];
       for (const u of [local.x, local.x + local.width]) {

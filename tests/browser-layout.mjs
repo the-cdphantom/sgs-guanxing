@@ -356,6 +356,19 @@ try {
     () => evaluate("ui.status().includes('立即检测')"),
     "app readiness",
   );
+  assert.deepEqual(await evaluate(`(async () => {
+    const root = document.querySelector("#yjcm-stargazer-root").shadowRoot;
+    root.querySelector(".author-links button").click();
+    const dialog = root.querySelector(".community");
+    const img = dialog.querySelector("img");
+    await img.decode();
+    const bounds = dialog.getBoundingClientRect();
+    const visible = dialog.open && bounds.top >= 0 && bounds.bottom <= innerHeight &&
+      bounds.left >= 0 && bounds.right <= innerWidth;
+    dialog.querySelector("button").click();
+    return [visible, img.src.startsWith("data:image/jpeg;base64,"), img.naturalWidth,
+      img.naturalHeight, dialog.open, root.querySelector(".panel").hidden];
+  })()`), [true, true, 1080, 1920, false, false]);
   // Record before creating a local snapshot so the installed worker downloads the catalog.
   await evaluate(`(() => {
     class EventDispatcher {
@@ -834,6 +847,20 @@ try {
     "390×720",
     "updates",
   );
+  for (const [id, host] of [["baidu","pan.baidu.com"],["quark","pan.quark.cn"],["github",null]]) {
+    await evaluate(`(() => {
+      const select = document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('[data-update-channel]');
+      select.value = '${id}';
+      select.dispatchEvent(new Event('change'));
+    })()`);
+    await waitFor(async () => evaluate(`(() => {
+      const panel = document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.update-panel');
+      const select = panel.querySelector('select'), drive = panel.querySelector('.update-drive');
+      return !select.disabled && select.value === '${id}' && panel.scrollWidth <= panel.clientWidth+1 &&
+        (drive.hidden ? null : drive.querySelector('a').hostname) === ${JSON.stringify(host)} &&
+        panel.querySelector('.update-online').hidden === ${Boolean(host)};
+    })()`), "窄屏切换更新渠道 " + id);
+  }
   await evaluate(
     "document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.tools').open = false",
   );
@@ -1788,6 +1815,7 @@ try {
     const stage = { numChildren: 1, getChildAt: () => view, transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } };
     view.parent = stage;
     window.Laya = { stage, Point, Render: { canvas } };
+    window.__splitView = view;
   })()`);
   await waitFor(
     () =>
@@ -1944,6 +1972,146 @@ try {
     "2v2-top5-long",
   );
   await evaluate('document.getElementById("top5-hit-probe")?.remove()');
+  const splitBefore = await evaluate(`(() => {
+    const card = document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot.querySelector('.top5');
+    const rect = card.getBoundingClientRect();
+    return { left: rect.left, top: rect.top, mid: rect.left + rect.width / 2 };
+  })()`);
+  await evaluate(`(() => {
+    const view = window.__splitView;
+    view.countDownUI = {
+      width: 800, height: 120, visible: true,
+      localToGlobal(point) { return { x: 500 + point.x, y: 50 + point.y }; },
+    };
+  })()`);
+  await waitFor(
+    () =>
+      evaluate(`(() => {
+        const card = document.querySelector('#yjcm-stargazer-2v2-avatars')?.shadowRoot.querySelector('.top5');
+        return card && !card.hidden && card.getBoundingClientRect().top > ${splitBefore.top + 10};
+      })()`),
+    "分框顶部倒计时遮挡后下移",
+    10000,
+  );
+  const splitShifted = await evaluate(`(() => {
+    const card = document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot.querySelector('.top5');
+    const rect = card.getBoundingClientRect();
+    return { left: rect.left, top: rect.top, mid: rect.left + rect.width / 2, rows: card.querySelectorAll('li').length };
+  })()`);
+  console.log(JSON.stringify({ splitBefore, splitShifted }));
+  check(
+    splitShifted.rows === 5 &&
+      splitShifted.top >= 170 * 0.72 + 1.9 &&
+      Math.abs(splitBefore.mid - 640.8) < 0.1 &&
+      Math.abs(splitShifted.mid - splitBefore.mid) < 0.1 &&
+      Math.abs(splitShifted.left - splitBefore.left) < 1,
+    "分框顶部倒计时遮挡后未保持同一中线下移",
+    "1280×720",
+    "2v2-split-countdown",
+  );
+  // 巅峰赛底排只有 80px 缝，顶部仍有空间，必须沿同一中线显示完整五行。
+  await evaluate(`(() => {
+    const view = window.__splitView;
+    view.name = "PeakSelectGeneralWindow";
+    view.partnerPanel = view.partnerpanel;
+    delete view.partnerpanel;
+    view.panel.CurDrawRenderers.at(-1).generalUI.optImg.width = 212;
+    view.countDownUI.height = 65;
+    window.dispatchEvent(new Event("resize"));
+  })()`);
+  await waitFor(() => evaluate(`(() => {
+    const root = document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot;
+    const card = root.querySelector('.top5');
+    return root.querySelector('.mode').textContent.includes('巅峰赛') &&
+      !card.hidden && card.querySelectorAll('li').length === 5;
+  })()`), "巅峰赛窄底排中线上方榜单");
+  const peak = await evaluate(`(() => {
+    const card = document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot.querySelector('.top5');
+    const r = card.getBoundingClientRect();
+    return { mid: r.left + r.width / 2, top: r.top, bottom: r.bottom, width: r.width };
+  })()`);
+  console.log(JSON.stringify({ peak }));
+  check(Math.abs(peak.mid - 689.6) < 0.1 && peak.top > 115 * 0.72 &&
+    peak.bottom < 386 * 0.72 && peak.width >= 120,
+    "巅峰赛窄缝未沿中线避让", "1280×720", "2v2-peak");
+  // 分框截图比例。下排中间仅 110px，排行榜仍应在两幅大卡的正中。
+  await evaluate(`(() => {
+    const view = window.__splitView;
+    const sprite = (x,y,width,height) => ({ width, height,
+      localToGlobal: p => ({x:x+p.x, y:y+p.y}) });
+    view.name = "NSHappySelectGeneralWindow";
+    view.partnerpanel = view.partnerPanel;
+    delete view.partnerPanel;
+    view.selfSeatUI.bg = sprite(420,60,200,255);
+    view.partnerSeatUI.bg = sprite(990,60,200,255);
+    view.brotherDesc = sprite(400,50,800,340);
+    view.panel.CurDrawRenderers = [1250,801,1642,1110,1504,1098,1782].map((GeneralID,i)=>({
+      GeneralID, ...sprite(115+i%4*172,460+Math.floor(i/4)*180,114,114) }));
+    view.partnerpanel.CurDrawRenderers = [1248,1682,218,903,1681,332,1238].map((GeneralID,i)=>({
+      GeneralID, ...sprite(855+i%4*172,460+Math.floor(i/4)*180,114,114) }));
+    view.countDownUI = sprite(500,824,600,14);
+    document.querySelector("#layaCanvas").height = 900;
+    window.dispatchEvent(new Event("resize"));
+  })()`);
+  const raised = await waitFor(async () => evaluate(`(() => {
+    const root = document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot;
+    const el = root.querySelector('.top5'), r = el.getBoundingClientRect();
+    return !el.hidden && !root.querySelector('.mode').textContent.includes('巅峰赛') &&
+      Math.abs(r.left+r.width/2-640)<.1 && {top:r.top,bottom:r.bottom,mid:r.top+r.height/2,rows:el.querySelectorAll("li").length};
+  })()`), "分框双立绘间榜单");
+  console.log(JSON.stringify({ raised }));
+  assert.ok(raised.rows===5 && Math.abs(raised.mid-148.8)<1 && raised.bottom < 315*.8);
+  // 复现两张标注图的画布偏移和 125% 缩放。断言按截图中的物理像素计算。
+  const redCircle = async (shared, shortList = false) => {
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 1304, height: 768, deviceScaleFactor: 1.25, mobile: false,
+    });
+    await evaluate(`(() => {
+      const canvas = document.querySelector("#layaCanvas");
+      canvas.width=1630; canvas.height=1032;
+      canvas.style.height="825.6px"; canvas.style.top="${shared ? -3.2 : -46.4}px";
+      Object.assign(window.Laya.stage.transform,{tx:15,ty:66});
+      window.dispatchEvent(new Event("resize"));
+    })()`);
+    await delay(750);
+    const box = await evaluate(`(() => {
+      const root=document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot;
+      const card=root.querySelector('.top5'), r=card.getBoundingClientRect();
+      const labels=[...root.querySelectorAll('.label')];
+      return { left:r.left*1.25, top:r.top*1.25, right:r.right*1.25, bottom:r.bottom*1.25,
+        rows:card.querySelectorAll("li").length, strip:card.classList.contains("strip"),
+        labels:labels.length, baseline:[...new Set(labels.map(n=>n.offsetTop))],
+        ordered:labels.sort((a,b)=>a.offsetTop-b.offsetTop || a.offsetLeft-b.offsetLeft).map(n=>n.textContent),
+        stats:[...card.querySelectorAll('.games')].map(n=>n.textContent),
+        clipped:[...card.querySelectorAll('li,.names,.metrics')].some(n=>n.scrollWidth>n.clientWidth+1) };
+    })()`);
+    console.log(JSON.stringify({redCircle:shared?"shared":"split",box}));
+    assert.ok(!box.strip && !box.clipped && box.rows === (shortList ? 4 : 5));
+    if (shared) {
+      assert.ok(box.left >= 1200 && box.right <= 1455 && box.top >= 125 && box.bottom <= 390);
+      assert.ok(box.labels === 10 && box.baseline.length === 1 && box.baseline[0]*1.25 > 708);
+      if (shortList) {
+        assert.equal(box.ordered[3], "样本不足", "正式版谋胡车儿已对应月表");
+        assert.equal(box.ordered.at(-1), "样本不足", "谋胡烈已按编号 1741 查询己方方向");
+        assert.deepEqual(box.stats, ["54/98","75/150","37/80","214/498"]);
+      }
+    } else {
+      assert.deepEqual(box.stats, ["76/135","54/103","49/104","58/124","41/95"]);
+      assert.equal(box.ordered[11], "样本不足", "正式版谋程昱已对应月表");
+      assert.ok(box.left >= 680 && box.right <= 924 && box.top >= 100 && box.bottom <= 290);
+    }
+    await send("Emulation.setDeviceMetricsOverride", {
+      width:1280, height:720, deviceScaleFactor:1, mobile:false,
+    });
+    await evaluate(`(() => {
+      const canvas = document.querySelector("#layaCanvas");
+      canvas.width=1600; canvas.height=900;
+      canvas.style.height="100vh"; canvas.style.top="0px";
+      Object.assign(window.Laya.stage.transform,{tx:0,ty:0});
+      window.dispatchEvent(new Event("resize"));
+    })()`);
+  };
+  await redCircle(false);
   // 共用将框：一排 10 卡、模式/座次/先后手、单卡标签、Top 5 双高亮和锁定收窄。
   await evaluate(`(() => {
     const canvas = document.querySelector('#layaCanvas');
@@ -1953,33 +2121,46 @@ try {
       localToGlobal(point) { return new Point(gx + point.x, gy + point.y); },
     });
     const ids = [509, 222, 1110, 2202, 1693, 1036, 1245, 1095, 1415, 1123];
+    canvas.height = 900;
     const cards = ids.map((id, index) => ({
       GeneralID: id,
-      ...sprite(100 + index * 150, 400, 120, 120),
+      ...sprite(120 + index * 139, 544, 103, 103),
     }));
     const view = {
       name: 'HappyTeamSelectGeneralWindow',
       tipTxt: { visible: true, _innerHTML: "请等待队友选择" },
       selfSeatUI: {
         GeneralID: 1095, isConfirm: false,
-        ...sprite(300, 60, 200, 240),
-        nameBg: sprite(300, 330, 300, 30),
-        nameLabel: sprite(330, 335, 240, 24),
-        officialTag: sprite(300, 365, 100, 20),
+        generalUI: { generalSkinAvatar: {
+          ...sprite(454, 60, 370, 305), contentSp: sprite(510, 95, 196, 250),
+        } },
+        nameBg: sprite(458, 349, 300, 30),
+        nameLabel: { ...sprite(470, 350, 276, 24), textWidth: 350, align: 'center' },
+        officialTag: sprite(540, 417, 125, 26),
+        confirmBtn: sprite(555, 255, 106, 45),
       },
       partnerSeatUI: {
         GeneralID: 1245, isConfirm: false,
-        ...sprite(750, 60, 200, 240),
-        nameBg: sprite(750, 330, 300, 30),
-        nameLabel: sprite(780, 335, 240, 24),
-        officialTag: sprite(750, 365, 100, 20),
+        ...sprite(760, 72, 390, 315),
+        bg: { ...sprite(893, 95, 196, 250), visible: false },
+        generalUI: { generalSkinAvatar: {
+          ...sprite(817, 40, 330, 304), contentSp: sprite(893, 95, 196, 250),
+        } },
+        nameBg: sprite(841, 349, 300, 30),
+        nameLabel: sprite(853, 350, 276, 24),
+        officialTag: sprite(924, 417, 125, 26),
       },
       selfSelectGeneralID: 1095,
       partnerSelectGeneralID: 1245,
       panel: { CurDrawRenderers: cards },
-      countDownUI: sprite(500, 900, 800, 40),
+      countDownUI: sprite(500, 824, 600, 14),
     };
-    const stage = { numChildren: 1, getChildAt: () => view, transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } };
+    const table = new (class TableGameScene {})();
+    table.seatContainer = { seatUIs: [
+      { seatAvatar: sprite(145, 232, 75, 76) },
+      { seatAvatar: sprite(1352, 232, 75, 76) },
+    ] };
+    const stage = { numChildren: 2, getChildAt: i => [view, table][i], transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } };
     view.parent = stage;
     window.__sharedView = view;
     window.Laya = { stage, Point, Render: { canvas } };
@@ -2014,7 +2195,7 @@ try {
     "2v2-shared-fallback",
   );
   await evaluate(`(() => {
-    window.__sharedView.tipTxt._innerHTML = "你是<font style='color:#E76D01'>第三个</font>行动，请选择你的武将";
+    window.__sharedView.tipTxt._innerHTML = "你是<font style='color:#E76D01'>第一个</font>行动，请选择你的武将";
   })()`);
   await waitFor(
     () =>
@@ -2033,12 +2214,14 @@ try {
     const card = shadow.querySelector('.top5');
     const rect = card.getBoundingClientRect();
     const identity = [
-      { left: 240, top: 237.6, right: 480, bottom: 259.2 },
-      { left: 600, top: 237.6, right: 840, bottom: 259.2 },
+      { left: 433 * .8, top: 349 * .8, right: 783 * .8, bottom: 379 * .8 },
+      { left: 841 * .8, top: 349 * .8, right: 1141 * .8, bottom: 379 * .8 },
     ];
     return {
       mode: mode.textContent,
       labels: labels.length,
+      rowsClipped: [...card.querySelectorAll('li, .names, .metrics')].some(node =>
+        node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1),
       width: rect.width,
       height: rect.height,
       left: rect.left,
@@ -2066,9 +2249,9 @@ try {
   console.log(JSON.stringify({ sharedPanel }));
   check(
     /2v2 组队共用将框/.test(sharedPanel.mode) &&
-      /己方 3 号位/.test(sharedPanel.mode) &&
-      /队友 2 号位/.test(sharedPanel.mode) &&
-      /后手/.test(sharedPanel.mode),
+      /己方 1 号位/.test(sharedPanel.mode) &&
+      /队友 4 号位/.test(sharedPanel.mode) &&
+      /先手/.test(sharedPanel.mode),
     "共用将框模式或座次显示错误",
     "1280×720",
     "2v2-shared",
@@ -2084,18 +2267,17 @@ try {
     "2v2-shared",
   );
   check(
-    sharedPanel.top5 && sharedPanel.rows >= 1 && sharedPanel.pointer === "none",
+    sharedPanel.top5 && sharedPanel.rows === 5 && !sharedPanel.rowsClipped && sharedPanel.pointer === "none",
     "共用将框 Top 5 缺失或未穿透",
     "1280×720",
     "2v2-shared",
   );
   check(
     !sharedPanel.identityOverlap &&
-      sharedPanel.width <= 200 &&
-      sharedPanel.left >= 399 &&
-      sharedPanel.right <= 601 &&
-      sharedPanel.top < 237,
-    "共用将框 Top 5 未在双立绘间居中或压住玩家名字",
+      sharedPanel.left > 1089 * 0.8 &&
+      sharedPanel.right < 1280 &&
+      sharedPanel.top + sharedPanel.height <= 544 * 0.8,
+    "共用将框 Top 5 未放在右侧空白或压住玩家名字",
     "1280×720",
     "2v2-shared",
   );
@@ -2169,7 +2351,112 @@ try {
     "1280×720",
     "2v2-shared",
   );
+  await evaluate(`(() => {
+    const view = window.__sharedView;
+    view.partnerSeatUI.GeneralID = view.partnerSelectGeneralID = 509;
+    view.partnerSeatUI.generalUI.generalSkinAvatar.width = 530;
+    view.partnerSeatUI.effect = {
+      width: 300, height: 220, visible: true,
+      localToGlobal(point) { return { x: 500 + point.x, y: 60 + point.y }; },
+      getBounds() { return { x: 500, y: 60, width: 300, height: 220 }; },
+    };
+  })()`);
+  await delay(1200);
+  const stableTop5 = await evaluate(`(() => {
+    const card = document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot.querySelector('.top5');
+    const rect = card.getBoundingClientRect();
+    return { hidden: card.hidden, width: rect.width, left: rect.left, top: rect.top, rows: card.querySelectorAll('li').length };
+  })()`);
+  console.log(JSON.stringify({ stableTop5 }));
+  check(
+    !stableTop5.hidden &&
+      stableTop5.rows === 5 &&
+      Math.abs(stableTop5.width - sharedPanel.width) < 1 &&
+      Math.abs(stableTop5.left - sharedPanel.left) < 1 &&
+      Math.abs(stableTop5.top - sharedPanel.top) < 1,
+    "外扩特效变化时 Top 5 没有保持居中稳定",
+    "1280×720",
+    "2v2-shared-stable",
+  );
   await evaluate('document.getElementById("shared-top5-probe")?.remove()');
+  // Replay the sampled ten-card row with both large seats unmeasurable.
+  // Only the shared cards' graphics bounds are available during this frame.
+  await evaluate(`(() => {
+    const view = window.__sharedView;
+    window.__restoreShared = { selfSeatUI: view.selfSeatUI, partnerSeatUI: view.partnerSeatUI, panel: view.panel };
+    view.selfSeatUI = { confirmBtn: view.selfSeatUI.confirmBtn };
+    view.partnerSeatUI = { visible: false };
+    view.panel = { CurDrawRenderers: view.panel.CurDrawRenderers.map(({GeneralID}, i) => ({
+      GeneralID, width: 0, height: 0,
+      getSelfBounds: () => ({ x: 0, y: 0, width: 106, height: 106 }),
+      localToGlobal: p => ({ x: 135 + i * 141 + p.x, y: 607 + p.y }),
+    })) };
+    const canvas = document.querySelector('#layaCanvas');
+    canvas.width = 1630;
+    canvas.height = 1032;
+    window.dispatchEvent(new Event("resize"));
+  })()`);
+  const readSharedRank = `(() => {
+    const root = document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot;
+    const card = root.querySelector('.top5');
+    const r = card.getBoundingClientRect();
+    return { visible: !card.hidden && r.width > 0, count: card.querySelectorAll('li').length,
+      labels: root.querySelectorAll('.label').length, mid: r.left + r.width / 2,
+      top: r.top, bottom: r.bottom, width: r.width, strip: card.classList.contains('strip'),
+      badgeBottom: root.querySelector('.mode').getBoundingClientRect().bottom,
+      clipped: [card, ...card.querySelectorAll('li,.names,.metrics')].some(n =>
+        n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1) };
+  })()`;
+  const rowOnly = await waitFor(async () => {
+    const rank = await evaluate(readSharedRank);
+    return rank.visible && rank.count === 5 && rank.labels === 10 &&
+      rank.mid > 960 && rank.top > 100 && rank;
+  }, "共用框仅底排十卡有尺寸时榜单仍显示");
+  console.log(JSON.stringify({ rowOnly }));
+  assert.ok(!rowOnly.clipped && rowOnly.bottom < 607 * 720 / 1032);
+  await evaluate(`(() => {
+    const view = window.__sharedView;
+    view.brotherDesc = { width: 945, height: 495,
+      localToGlobal: p => ({x: 685 + p.x, y: 105 + p.y}) };
+    window.dispatchEvent(new Event('resize'));
+  })()`);
+  await delay(650);
+  const sharedSide = await evaluate(readSharedRank);
+  console.log(JSON.stringify({ sharedSide }));
+  assert.ok(sharedSide.visible && !sharedSide.strip && sharedSide.count === 5 &&
+    !sharedSide.clipped && Math.abs(sharedSide.mid - rowOnly.mid) < 0.1 &&
+    sharedSide.top === rowOnly.top, "宽提示容器不能把右侧榜单顶到顶部");
+  await evaluate(`(() => {
+    Object.assign(window.__sharedView, window.__restoreShared);
+    delete window.__sharedView.brotherDesc;
+    delete window.__restoreShared;
+    const canvas = document.querySelector('#layaCanvas');
+    canvas.width = 1600;
+    canvas.height = 900;
+  })()`);
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1600, height: 900, deviceScaleFactor: 1, mobile: false,
+  });
+  await waitFor(() => evaluate(`(() => {
+    const card = document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot.querySelector('.top5');
+    const r = card.getBoundingClientRect();
+    return !card.hidden && r.left > 1090 && r.right <= 1600 &&
+      card.querySelectorAll('li').length === 5;
+  })()`), "1600×900 无显式座框尺寸的共用框右侧榜单");
+  const fullSize = await evaluate(`(() => {
+    const card = document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot.querySelector('.top5');
+    const r = card.getBoundingClientRect();
+    return { left: r.left, top: r.top, width: r.width, bottom: r.bottom,
+      clipped: [...card.querySelectorAll('li, .names, .metrics')].some(el =>
+        el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) };
+  })()`);
+  console.log(JSON.stringify({ fullSize }));
+  check(!fullSize.clipped && fullSize.left > 1089 && fullSize.left + fullSize.width < 1600 &&
+      fullSize.top >= 60 && fullSize.bottom < 544,
+    "共用框原比例裁切或遮挡", "1600×900", "2v2-shared");
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1280, height: 720, deviceScaleFactor: 1, mobile: false,
+  });
   await evaluate(`(() => {
     window.__sharedView.selfSeatUI.isConfirm = true;
     window.__sharedView.selfSelectGeneralID = 1095;
@@ -2177,7 +2464,7 @@ try {
   await waitFor(
     () =>
       evaluate(
-        "document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot.querySelectorAll('.label').length < 10",
+        "document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot.querySelectorAll('.label').length === 9",
       ),
     "共用将框己方锁定收窄",
     15000,
@@ -2196,14 +2483,107 @@ try {
   );
   const sharedLocked = await evaluate(`(() => {
     const shadow = document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot;
-    return { text: shadow.querySelector('.label')?.textContent || '', mode: shadow.querySelector('.mode')?.textContent || '' };
+    const card = shadow.querySelector('.top5');
+    const r = card.getBoundingClientRect();
+    return { text: shadow.querySelector('.label')?.textContent || '', mode: shadow.querySelector('.mode')?.textContent || '',
+      hidden: card.hidden, rows: card.querySelectorAll('li').length, left: r.left, top: r.top, width: r.width };
   })()`);
+  console.log(JSON.stringify({ sharedLocked }));
   check(
-    sharedLocked.text.includes("钟毓") && sharedLocked.text.includes("柏灵筠"),
+    sharedLocked.text.includes("钟毓") && sharedLocked.text.includes("柏灵筠") &&
+      !sharedLocked.hidden && sharedLocked.rows === 1 &&
+      ["left", "top", "width"].every(key => sharedLocked[key] === sharedPanel[key]),
     "共用将框双锁实际组合未显示",
     "1280×720",
     "2v2-shared",
   );
+  // 4/1 先手，最右威刘备同时有「推荐」和「队友选择」，搭档为四字名。
+  await evaluate(`(() => {
+    const old = window.__sharedView;
+    const sprite = (x, y, width, height) => ({
+      width, height, visible: true, localToGlobal: p => ({x:x+p.x, y:y+p.y}),
+    });
+    const ids = [1691,1209,509,561,1602,1850,1501,1095,2238,2224];
+    const cards = ids.map((GeneralID, i) => ({
+      GeneralID, ...sprite(120 + i*141, 542, 105, 105),
+    }));
+    cards[9].clientRecommendTag = sprite(1387, 506, 112, 25);
+    cards[9].CanSelect = false;
+    cards[9].brotherTag = sprite(1389, 621, 105, 62);
+    const view = {
+      ...old, tipTxt: {visible: true, _innerHTML:"你是第四个行动，请选择你的武将"},
+      orderTip:sprite(70,60,184,154),
+      selfSeatUI: {GeneralID:509}, partnerSeatUI:{GeneralID:2224},
+      selfSelectGeneralID:509, partnerSelectGeneralID:2224,
+      panel: {CurDrawRenderers:cards},
+    };
+    const stage = window.Laya.stage, table = stage.getChildAt(1);
+    stage.getChildAt = i => [view,table][i];
+    window.__sharedView = view;
+    window.dispatchEvent(new Event('resize'));
+  })()`);
+  const rightLabel = await waitFor(async () => evaluate(`(() => {
+    const root = document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot;
+    const labels = [...root.querySelectorAll('.label')].sort((a,b)=>a.offsetLeft-b.offsetLeft);
+    if (!root.querySelector('.mode').textContent.includes("己方 4 号位") || labels.length !== 10) return false;
+    const last = labels.at(-1), box = last.getBoundingClientRect();
+    const mode = root.querySelector(".mode").getBoundingClientRect();
+    const rank = root.querySelector(".top5").getBoundingClientRect();
+    return { text:last.textContent, top:box.top, bottom:box.bottom, width:box.width,
+      modeX:mode.left+mode.width/2,modeTop:mode.top,rankX:rank.left,rankBottom:rank.bottom,
+      clipped:[last,...last.children].some(n=>n.scrollWidth>n.clientWidth+1 || n.scrollHeight>n.clientHeight+1),
+      clear:labels.every(n=>Math.abs(n.getBoundingClientRect().top - box.top) < .1),
+      rows:root.querySelector('.top5:not([hidden])')?.querySelectorAll('li').length };
+  })()`), "共用框 4 号位末卡搭档标签");
+  console.log(JSON.stringify({ rightLabel }));
+  assert.ok(rightLabel.text === "威张星彩65.5%" && rightLabel.clear && rightLabel.rows === 5 &&
+    rightLabel.top >= 683*.8+1 && rightLabel.bottom < 824*.8 && !rightLabel.clipped &&
+    Math.abs(rightLabel.modeX-162*.8)<1 && rightLabel.modeTop > 214*.8 &&
+    rightLabel.rankX > 1100*.8 && rightLabel.rankBottom < 506*.8,
+    "末卡推荐压住头像、队友选择角标或被截断");
+  // 1600×900 游戏区域在 1630×1032 画布内，页面上沿被裁去 30 像素。
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1630, height: 945, deviceScaleFactor: 1, mobile: false,
+  });
+  await evaluate(`(() => {
+    const canvas = document.querySelector("#layaCanvas");
+    canvas.width = 1630; canvas.height = 1032;
+    canvas.style.height = "1032px"; canvas.style.top = "-30px";
+    Object.assign(window.Laya.stage.transform, {tx:15, ty:66});
+    const view = window.__sharedView;
+    delete view.orderTip;
+    view.panel.CurDrawRenderers[9].brotherTag.height = 26;
+    window.Laya.stage.getChildAt(1).seatContainer.seatUIs = [];
+    window.dispatchEvent(new Event("resize"));
+  })()`);
+  const letterbox = await waitFor(async () => evaluate(`(() => {
+    const root = document.querySelector('#yjcm-stargazer-2v2-avatars').shadowRoot;
+    const mode = root.querySelector('.mode').getBoundingClientRect();
+    const rank = root.querySelector('.top5').getBoundingClientRect();
+    const labels = [...root.querySelectorAll('.label')].sort((a,b)=>a.offsetLeft-b.offsetLeft);
+    return labels.length===10 && mode.top>250 && {modeX:mode.left+mode.width/2,modeTop:mode.top,
+      rankX:rank.left,rankY:rank.top,rankRight:rank.right,rankBottom:rank.bottom,
+      allBelow:labels.every(n=>n.offsetTop===685), last:labels.at(-1).textContent};
+  })()`), "带留边的共用框桌面布局");
+  console.log(JSON.stringify({letterbox}));
+  assert.ok(letterbox.last==="威张星彩65.5%" && letterbox.allBelow &&
+    Math.abs(letterbox.modeX-177)<1 && letterbox.modeTop === 258 &&
+    letterbox.rankX > 1115 && letterbox.rankRight < 1615 &&
+    letterbox.rankY > 95 && letterbox.rankBottom < 513);
+  await redCircle(true);
+  await evaluate(`(() => {
+    const view=window.__sharedView;
+    view.tipTxt._innerHTML="你是第一个行动，请选择你的武将";
+    view.selfSeatUI={}; view.partnerSeatUI={};
+    delete view.selfSelectGeneralID; delete view.partnerSelectGeneralID;
+    const ids=[509,1640,1912,1663,1248,1850,44,80,332,1741];
+    view.panel.CurDrawRenderers.forEach((card,i)=>{
+      card.GeneralID=ids[i]; card.CanSelect=true; delete card.brotherTag;
+    });
+    view.brotherDesc={width:1050,height:720,localToGlobal:p=>({x:550+p.x,y:p.y})};
+    window.dispatchEvent(new Event('resize'));
+  })()`);
+  await redCircle(true, true);
   await evaluate("delete window.Laya");
   await evaluate('document.getElementById("layaCanvas")?.remove()');
   await delay(600);

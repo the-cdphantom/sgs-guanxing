@@ -520,7 +520,40 @@ test("内部长武将名溢出时标签切换换行模式并保留全名", async
   }
 });
 
-test("共用框窄空隙按区域摆放，不压玩家名字和段位", async () => {
+test("共用框末卡长名在角标下方展开，不能回压头像或选中条", async () => {
+  const { service, dom, view } = setup({ results: [{
+    ...bothOpen, self: [{ id: 1, status: "ready", options: [option({ odd: "威张星彩", rate: 0.655 })] }],
+  }] });
+  try {
+    const cards = [{ id: 1, rect: { x: 940, y: 500, width: 80, height: 80 } }];
+    const frame = {
+      ...layout, poolKind: "shared", shared: cards, self: cards, teammate: cards,
+      reserved: [
+        { x: 935, y: 468, width: 88, height: 24 },
+        { x: 940, y: 562, width: 80, height: 23 },
+      ],
+    };
+    Object.defineProperty(dom.window.HTMLElement.prototype, "scrollWidth", {
+      configurable: true, get() { return this.tagName === "B" ? 100 : 0; },
+    });
+    service.setSelection({ ...selection, poolKind: "shared" });
+    service.push(frame);
+    await wait();
+    const label = overlay(dom).querySelector(".label");
+    assert.match(label.textContent, /威张星彩65\.5%/);
+    assert.ok(label.classList.contains("wrapped"));
+    assert.ok(parseFloat(label.style.top) >= 587, "标签应避开选中条下沿");
+    assert.ok(parseFloat(label.style.left) + parseFloat(label.style.width) <= 1020);
+    service.push({ ...frame, reserved: [] });
+    await wait();
+    assert.equal(overlay(dom).querySelector(".label").style.top, "582px");
+  } finally {
+    view.destroy();
+    dom.window.close();
+  }
+});
+
+test("共用框窄缝自动收窄，顶部倒计时挡住时沿中线下移", async () => {
   const anchors = Array.from({ length: 10 }, (_, index) => ({
     id: 201 + index,
     rect: { x: 80 + index * 80, y: 600, width: 70, height: 70 },
@@ -572,7 +605,8 @@ test("共用框窄空隙按区域摆放，不压玩家名字和段位", async ()
     shared: anchors,
     center: {
       x: 500,
-      regions: [{ x: 400, y: 80, width: 200, height: 250 }],
+      top: 80,
+      regions: [{ kind: "between-portraits", x: 402, y: 80, width: 196, height: 250 }],
       obstacles: [
         portraitLeft,
         portraitRight,
@@ -593,11 +627,170 @@ test("共用框窄空隙按区域摆放，不压玩家名字和段位", async ()
     const width = Number.parseFloat(card.style.width);
     const left = Number.parseFloat(card.style.left);
     const top = Number.parseFloat(card.style.top);
-    assert.ok(width <= 200);
+    assert.equal(width, 192);
     assert.ok(left >= 399 && left + width <= 601);
     assert.ok(top >= 80 && top <= 330);
     assert.equal(card.querySelectorAll("li").length, 5);
     assert.ok(!root.querySelector(".mode").hidden);
+    service.push({
+      ...sharedLayout,
+      center: {
+        ...sharedLayout.center,
+        regions: [
+          {
+            kind: "between-portraits",
+            x: 402,
+            y: 80,
+            width: 196,
+            height: 500,
+          },
+        ],
+        obstacles: [
+          ...sharedLayout.center.obstacles,
+          { x: 402, y: 80, width: 18, height: 500 },
+          { x: 580, y: 80, width: 18, height: 500 },
+        ],
+      },
+    });
+    await wait();
+    const narrowed = Number.parseFloat(card.style.width);
+    const narrowedLeft = Number.parseFloat(card.style.left);
+    assert.equal(card.hidden, false);
+    assert.equal(narrowed, 156);
+    assert.equal(narrowedLeft, 500 - narrowed / 2);
+    service.push({
+      ...sharedLayout,
+      center: {
+        ...sharedLayout.center,
+        top: 80,
+        regions: [
+          {
+            kind: "between-portraits",
+            x: 402,
+            y: 80,
+            width: 196,
+            height: 500,
+          },
+        ],
+        obstacles: [
+          ...sharedLayout.center.obstacles,
+          { x: 402, y: 80, width: 196, height: 60 },
+        ],
+      },
+    });
+    await wait();
+    const shiftedTop = Number.parseFloat(card.style.top);
+    assert.equal(card.hidden, false);
+    assert.equal(shiftedTop, 142);
+    assert.equal(Number.parseFloat(card.style.left), 500 - Number.parseFloat(card.style.width) / 2);
+  } finally {
+    view.destroy();
+    dom.window.close();
+  }
+});
+
+test("分框底排过窄时只用中线上方，精确匹配仅剩的 120 像素宽度和高度", async () => {
+  const { service, dom, view } = setup({ results: [{ ...bothOpen, topPairs: [] }] });
+  try {
+    service.push({
+      ...layout,
+      center: {
+        x: 450, top: 45,
+        regions: [
+          { kind: "between-portraits", x: 420, y: 0, width: 60, height: 500 },
+          { kind: "above-candidates", x: 301, y: 0, width: 298, height: 200 },
+        ],
+        obstacles: [
+          { x: 0, y: 0, width: 388, height: 200 },
+          { x: 512, y: 0, width: 200, height: 200 },
+          { x: 388, y: 0, width: 124, height: 60 },
+          { x: 388, y: 120, width: 124, height: 80 },
+        ],
+      },
+    });
+    await wait();
+    const card = overlay(dom).querySelector(".top5");
+    assert.equal(card.hidden, false);
+    assert.equal(card.style.width, "120px");
+    assert.equal(card.style.left, "390px");
+    assert.equal(card.style.top, "62px");
+  } finally {
+    view.destroy();
+    dom.window.close();
+  }
+});
+
+test("共用框使用右侧空白展示榜单，避开立绘和底排", async () => {
+  const anchors = Array.from({ length: 10 }, (_, index) => ({
+    id: 301 + index,
+    rect: { x: 80 + index * 80, y: 600, width: 70, height: 70 },
+  }));
+  const leftPortrait = { x: 300, y: 80, width: 100, height: 170 };
+  const rightPortrait = { x: 500, y: 80, width: 200, height: 170 };
+  const effect = { x: 400, y: 80, width: 250, height: 170 };
+  const sideSelection = {
+    ...selection,
+    modeName: "2v2 组队共用将框",
+    poolKind: "shared",
+    order: "first",
+    selfSeat: 1,
+    teammateSeat: 4,
+    self: anchors.map(({ id }) => ({ id })),
+    teammate: anchors.map(({ id }) => ({ id })),
+  };
+  const pairs = anchors.slice(0, 5).map((item, index) => ({
+    selfId: item.id,
+    teammateId: anchors[index + 5].id,
+    selfName: "曹丕",
+    teammateName: "威孙策",
+    wins: 80 - index,
+    total: 100,
+    rate: (80 - index) / 100,
+  }));
+  const result = {
+    month: "2026-11",
+    round: 9,
+    revision: 15,
+    mode: "both-open",
+    modeName: "2v2 组队共用将框",
+    poolKind: "shared",
+    self: anchors.map((item) => ({
+      id: item.id,
+      status: "ready",
+      best: false,
+      options: [option({ selfId: item.id, teammateId: anchors[5].id })],
+    })),
+    teammate: [],
+    topPairs: pairs,
+  };
+  const sideLayout = {
+    ...layout,
+    poolKind: "shared",
+    self: anchors,
+    teammate: anchors,
+    shared: anchors,
+    center: {
+      x: 500,
+      portraitMidY: 165,
+      regions: [
+        { kind: "left", x: 0, y: 34, width: 196, height: 250 },
+        { kind: "right", x: 720, y: 34, width: 300, height: 250 },
+      ],
+      obstacles: [leftPortrait, rightPortrait, effect],
+    },
+  };
+  const { service, dom, view } = setup({ results: [result] });
+  try {
+    service.setSelection(sideSelection);
+    service.push(sideLayout);
+    await wait();
+    const root = overlay(dom);
+    const card = root.querySelector(".top5");
+    assert.equal(card.hidden, false);
+    assert.equal(card.querySelectorAll("li").length, 5);
+    assert.ok(parseFloat(card.style.left) >= 720);
+    assert.ok(parseFloat(card.style.left) + parseFloat(card.style.width) <= 1020);
+    assert.ok(root.querySelector(".label"));
   } finally {
     view.destroy();
     dom.window.close();

@@ -145,8 +145,14 @@ export function createLineupIndex(manifest, rows) {
     const ownLocked = locks.self.state === "locked",
       allyLocked = locks.teammate.state === "locked";
     if (poolKind === "shared") {
-      if (!ownLocked && allyLocked) selfIds.delete(locks.teammate.id);
-      if (ownLocked && !allyLocked) teammateIds.delete(locks.self.id);
+      const excludeLocked = (available, id) => {
+        const lockedIndex = idToNameIndex[id];
+        for (const [candidate, index] of available)
+          if (candidate === id || (lockedIndex !== undefined && index === lockedIndex))
+            available.delete(candidate);
+      };
+      if (!ownLocked && allyLocked) excludeLocked(selfIds, locks.teammate.id);
+      if (ownLocked && !allyLocked) excludeLocked(teammateIds, locks.self.id);
     }
     const make = (id, index) => ({
       id,
@@ -206,7 +212,8 @@ export function createLineupIndex(manifest, rows) {
     if (first && (ownLocked || allyLocked)) {
       const candidates = ownLocked ? teammateCards : ownCards;
       const bestId = ownLocked ? first.teammateId : first.selfId;
-      candidates.find(({ id }) => id === bestId).best = true;
+      for (const candidate of candidates)
+        if (candidate.index === idToNameIndex[bestId]) candidate.best = true;
     }
     function output(cards, counterparts) {
       const hasMappedCounterpart = counterparts.some(
@@ -226,20 +233,25 @@ export function createLineupIndex(manifest, rows) {
               : index === undefined || !hasMappedCounterpart
                 ? "unmapped"
                 : "no-record";
-        return { id, status, best, options: matches.slice(0, 3) };
+        // Keep the physical card for hover, but show each partner only once.
+        const seen = new Set(), options = [];
+        for (const match of matches) {
+          const partner = idToNameIndex[match.selfId === id ? match.teammateId : match.selfId];
+          if (seen.has(partner)) continue;
+          seen.add(partner);
+          options.push(match);
+          if (options.length === 3) break;
+        }
+        return { id, status, best, options };
       });
     }
     const ranked = [];
     const seenPairs = new Set();
     for (const match of qualified) {
-      if (poolKind === "shared") {
-        const pair =
-          match.selfId < match.teammateId
-            ? match.selfId + ":" + match.teammateId
-            : match.teammateId + ":" + match.selfId;
-        if (seenPairs.has(pair)) continue;
-        seenPairs.add(pair);
-      }
+      const a = idToNameIndex[match.selfId], b = idToNameIndex[match.teammateId];
+      const pair = poolKind === "shared" && a > b ? b * n + a : a * n + b;
+      if (seenPairs.has(pair)) continue;
+      seenPairs.add(pair);
       ranked.push(match);
       if (ranked.length === TOP_PAIR_LIMIT) break;
     }

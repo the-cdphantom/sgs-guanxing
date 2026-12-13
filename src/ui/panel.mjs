@@ -46,6 +46,22 @@ const CATEGORIES = [
   "其他活动",
 ];
 
+const thanks = "特别鸣谢 " + [
+  ["gosong", "https://space.bilibili.com/400468557?spm_id_from=333.1007.tianma.1-1-1.click"],
+  ["馆叔", "https://space.bilibili.com/10334325?spm_id_from=333.1387.follow.user_card.click"],
+  ["暗鹊", "https://tieba.baidu.com/home/main?id=tb.1.aad09dce.6OAHcxqFfw4d5Bs0CSw0OQ"],
+].map(([name, url]) =>
+  `<a href="${url}" target="_blank" rel="noopener noreferrer">@${name}</a>`
+).join(" ");
+const notes = {
+  ongoing: thanks,
+  upcoming: "此身抱薪，可负丹鼎，五十四年春秋昭炎汉长明",
+  intel: "君同日月，国若山河，吾不敢舍昼夜",
+  landlord: "这千里凉州，我董卓便是天",
+  draws: "行文论七子，建安有贤，千秋之幸",
+  audio: "三界无公道，四海我独行",
+};
+
 export const ROOT_ID = "yjcm-stargazer-root";
 export function mount({ document, gameDocument = document, services }) {
   const win = document.defaultView;
@@ -82,11 +98,19 @@ export function mount({ document, gameDocument = document, services }) {
 .tools,.image-tools{margin:0}.tools>summary,.image-tools>summary{list-style:none;border:1px solid transparent;border-radius:8px;color:var(--yjcm-stargazer-text);cursor:pointer}.tools>summary::-webkit-details-marker,.image-tools>summary::-webkit-details-marker{display:none}.tools[open]>summary{background:var(--yjcm-stargazer-hover)}.image-tools>summary{background:var(--yjcm-stargazer-button);color:var(--yjcm-stargazer-accent);border-color:var(--yjcm-stargazer-goldBorder)}.image-menu{position:absolute;z-index:3;top:70px;right:100px;width:230px;background:var(--yjcm-stargazer-card);border:1px solid var(--yjcm-stargazer-border);border-radius:10px;padding:6px;box-shadow:0 12px 32px #0003}.image-menu button{display:block;width:100%;text-align:left;background:transparent;border:0}.image-menu button[hidden]{display:none}.image-menu small{display:block;padding:6px 12px;color:var(--yjcm-stargazer-muted);font-size:11px}
 .tools-body{position:absolute;z-index:3;top:70px;right:24px;width:min(560px,calc(100% - 32px));max-height:calc(100% - 90px);overflow:auto;padding:18px;background:var(--yjcm-stargazer-card);border:1px solid var(--yjcm-stargazer-border);border-radius:12px;box-shadow:0 15px 45px #0004}.tools-body>.toolbar{margin:0 0 14px}.settings{margin-bottom:14px}.url{width:100%}.tools-body .stats{margin:12px 0}.tools-body .stat{padding:8px}.tools-body .stat b{font-size:20px}.tools-body .notice{font-size:12px}
 .expanded .period-line{display:none}
-.author-links{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0;padding:0;border:0}.author-links a{font-size:12px;line-height:1.4;white-space:nowrap;text-decoration:none;color:var(--yjcm-stargazer-link);background:var(--yjcm-stargazer-card);border:1px solid var(--yjcm-stargazer-border);border-radius:999px;padding:4px 10px}.author-links a:hover{border-color:var(--yjcm-stargazer-goldBorder);background:var(--yjcm-stargazer-hover);text-decoration:none}
-@media(max-width:650px){.panel{inset:4px;border-radius:12px}.panel .header{padding:12px;flex-wrap:wrap;gap:10px}.period-line{max-width:220px}.top-actions{gap:4px}.panel h1{font-size:16px}.panel .filters{padding:12px 12px 8px;gap:10px}.panel .search{max-width:none;flex-basis:100%}.scope-tabs{display:none}.panel .scope-selects{display:flex;flex:1 1 100%;gap:6px}.panel .scope-selects .tab,.panel .scope-selects .kind{width:100%}.panel .category-tabs{padding:2px 12px 12px}.panel>.content{padding:0 12px 12px}.panel .footer{padding:8px 12px;gap:4px;flex-wrap:wrap}.panel .status{flex-basis:100%;text-align:left}.image-menu{top:110px;right:16px}.tools-body{top:110px;right:12px}}
+.author-links{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0;padding:0;border:0}.author-links :is(a,button){font-size:12px;line-height:1.4;white-space:nowrap;text-decoration:none;color:var(--yjcm-stargazer-link);background:var(--yjcm-stargazer-card);border:1px solid var(--yjcm-stargazer-border);border-radius:999px;padding:4px 10px}.author-links :is(a,button):hover{border-color:var(--yjcm-stargazer-goldBorder);background:var(--yjcm-stargazer-hover);text-decoration:none}
+
+.foot-notes{flex:1;min-width:0;text-align:right;font-size:12px;line-height:1.6;color:var(--yjcm-stargazer-muted)}
+.page-note a{white-space:nowrap;color:var(--yjcm-stargazer-link);text-decoration:none}
+.page-note a:hover{text-decoration:underline}
+.community{position:fixed;inset:0;margin:auto;padding:0;max-width:94vw;max-height:96vh;border:1px solid var(--yjcm-stargazer-border);border-radius:14px;background:var(--yjcm-stargazer-card);color:var(--yjcm-stargazer-text);box-shadow:0 20px 70px #0006}
+.community::backdrop{background:#100e0bc9}
+.community img{display:block;width:auto;height:auto;max-width:min(92vw,440px);max-height:calc(94vh - 60px)}
+.community div{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px}
+@media(max-width:650px){.foot-notes{flex-basis:100%}.panel{inset:4px;border-radius:12px}.panel .header{padding:12px;flex-wrap:wrap;gap:10px}.period-line{max-width:220px}.top-actions{gap:4px}.panel h1{font-size:16px}.panel .filters{padding:12px 12px 8px;gap:10px}.panel .search{max-width:none;flex-basis:100%}.scope-tabs{display:none}.panel .scope-selects{display:flex;flex:1 1 100%;gap:6px}.panel .scope-selects .tab,.panel .scope-selects .kind{width:100%}.panel .category-tabs{padding:2px 12px 12px}.panel>.content{padding:0 12px 12px}.panel .footer{padding:8px 12px;gap:4px;flex-wrap:wrap}.panel .status{flex-basis:100%;text-align:left}.image-menu{top:110px;right:16px}.tools-body{top:110px;right:12px}}
 </style><button class="launch">✦ 观星问计</button>
 <div class="panel" hidden role="dialog" aria-label="观星问计活动表格">
-  <div class="header"><div class="heading"><span class="brand-mark" aria-hidden="true">✦</span><div class="brand-copy"><h1>观星问计</h1><span class="period-line">一将成名 · 等待检测</span></div><nav class="author-links" aria-label="作者信息"><a href="https://space.bilibili.com/323588945" target="_blank" rel="noopener noreferrer">作者@CDphantom</a><a href="https://ifdian.net/a/CDphantom" target="_blank" rel="noopener noreferrer">支持作者</a></nav></div><div class="top-actions">
+  <div class="header"><div class="heading"><span class="brand-mark" aria-hidden="true">✦</span><div class="brand-copy"><h1>观星问计</h1><span class="period-line">一将成名 · 等待检测</span></div><nav class="author-links" aria-label="作者信息"><a href="https://space.bilibili.com/323588945" target="_blank" rel="noopener noreferrer">作者@CDphantom</a><a href="https://ifdian.net/a/CDphantom" target="_blank" rel="noopener noreferrer">支持作者</a><button type="button" data-act="join-group" aria-haspopup="dialog">加入交流群</button></nav></div><div class="top-actions">
     <button data-act="scan">立即检测</button><button data-act="open-2v2">2v2 组阵</button><details class="image-tools"><summary>导出图片</summary><div class="image-menu"><button data-act="images-category">导出所选类别</button><button data-act="images-all">当期全部图片</button><button data-act="images-current">当期全部图片</button><button data-act="images-next">下期全部图片</button><small>完整类别 · 长表分页 · PNG / ZIP</small></div></details>
     <details class="tools"><summary>更多</summary><div class="tools-body">
       <div class="toolbar"><button data-act="html">导出报告</button><button data-act="md">导出 Markdown</button><button data-act="snapshot">保存记录</button><button data-act="import">导入旧记录对比</button><button data-act="changes">最近变化</button><button data-act="diagnostics">导出排查信息</button><button data-act="sample-2v2">导出 2v2 排查文件</button></div>
@@ -99,14 +123,19 @@ export function mount({ document, gameDocument = document, services }) {
   <div class="toolbar filters"><div class="scope-tabs" aria-label="活动期数"><button data-scope="ongoing" aria-pressed="true">当期活动</button><button data-scope="upcoming" aria-pressed="false">下期预告</button><button data-scope="intel" aria-pressed="false">武将资料</button><button data-scope="landlord" aria-pressed="false">斗地主图鉴</button><button data-scope="draws" aria-pressed="false">抽卡记录</button><button data-scope="audio" aria-pressed="false">对局音效</button><span class="extra-scope muted" hidden></span></div><input class="search" type="search" placeholder="搜索武将、道具、商品" aria-label="搜索"><div class="scope-selects"><select class="tab" aria-label="内容范围"><option value="ongoing">当期活动</option><option value="upcoming">下期预告</option><option value="official">官网当期表格</option><option value="intel">武将资料</option><option value="landlord">斗地主图鉴</option><option value="draws">抽卡记录</option><option value="audio">对局音效</option><option value="generals">新增武将</option><option value="diff">全部更新变动</option></select><select class="kind" aria-label="活动类别"><option value="">全部类别</option>${CATEGORIES.map((k) => `<option>${k}</option>`).join("")}</select></div></div>
   <div class="category-tabs" aria-label="活动分类"></div>
   <div class="content" tabindex="0" aria-label="活动内容"></div>
-  <div class="footer"><div class="pager"><button data-act="prev" disabled>上一页</button><span class="page"></span><button data-act="next" disabled>下一页</button></div><p class="status" role="status" aria-live="polite">正在准备…</p></div>
-</div>`;
+  <div class="footer"><div class="pager"><button data-act="prev" disabled>上一页</button><span class="page"></span><button data-act="next" disabled>下一页</button></div><div class="foot-notes"><p class="status" role="status" aria-live="polite">正在准备…</p><div class="page-note"></div></div></div>
+</div>
+<dialog class="community" aria-label="观星问计交流群">
+  <img alt="观星问计交流群二维码，QQ群号 1129737830">
+  <div>QQ群 1129737830 <button type="button" data-act="close-group">关闭</button></div>
+</dialog>`;
   document.body.append(host);
   pageLayer.show();
   const $ = (sel) => shadow.querySelector(sel),
     status = (s, error = false) => {
-      $(".status").textContent = s;
-      $(".status").title = s;
+      const message = !error && /^已载入缓存/.test(s) ? "" : s;
+      $(".status").textContent = message;
+      $(".status").title = message || "";
       $(".status").className = error ? "status error" : "status";
     };
   const audioHost = document.createElement("div");
@@ -305,6 +334,7 @@ export function mount({ document, gameDocument = document, services }) {
     $('[data-act="next"]').disabled = page >= result.pages - 1;
   }
   function updateNavigation() {
+    $(".page-note").innerHTML = notes[tab] ?? (tab === "generals" ? notes.intel : thanks);
     const shown = lastChanges ? changesReport : report;
     const activityTab = tab === "ongoing" || tab === "upcoming";
     const rows =
@@ -461,10 +491,19 @@ export function mount({ document, gameDocument = document, services }) {
       return;
     }
     const action = ev.target.closest("[data-act]")?.dataset.act;
+    if (ev.target === $(".community") || action === "close-group") {
+      $(".community").close();
+      return;
+    }
     if (!action) return;
     try {
       const shown = lastChanges ? changesReport : report;
-      if (action.startsWith("images-")) await exportImages(action);
+      if (action === "join-group") {
+        const dialog = $(".community");
+        const image = dialog.querySelector("img");
+        if (!image.hasAttribute("src")) image.src = __COMMUNITY_IMAGE__;
+        dialog.showModal();
+      } else if (action.startsWith("images-")) await exportImages(action);
       else if (action === "diagnostics") {
         download(
           "观星问计-适配信息.json",
@@ -557,6 +596,7 @@ export function mount({ document, gameDocument = document, services }) {
     void services.loadCached().catch(() => {});
   }
   function hide() {
+    if ($(".community").open) $(".community").close();
     $(".panel").hidden = true;
   }
   $(".launch").onclick = () => ($(".panel").hidden ? show() : hide());
@@ -601,7 +641,8 @@ export function mount({ document, gameDocument = document, services }) {
   );
   shadow.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
-      if ($(".image-tools").open) $(".image-tools").open = false;
+      if ($(".community").open) $(".community").close();
+      else if ($(".image-tools").open) $(".image-tools").open = false;
       else if ($(".tools").open) $(".tools").open = false;
       else if ($(".panel").classList.contains("expanded"))
         $('[data-act="expand"]').click();

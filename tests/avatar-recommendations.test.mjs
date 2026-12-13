@@ -95,6 +95,28 @@ test("C 支持任一方先锁及双方锁定，查询覆盖第二排候选", () 
   );
 });
 
+test("同名编号共用胜率，榜单与头像搭档去重，锁定时保留实际编号", () => {
+  const calculate = createLineupIndex({
+    rows: 3, names: ["丁奉", "乐进"],
+    idToNameIndex: {1990:0, 2044:0, 1996:1, 2014:1},
+  }, [[0,0,0,99,100], [0,0,1,70,100], [0,1,0,60,100]]);
+  const pool = [1990,2044,1996,2014].map(id => ({id}));
+  const frame = {...query, selfSeat:1, teammateSeat:4, self:pool, teammate:pool,
+    locks:{self:open, teammate:open}, poolKind:"shared"};
+  const both = calculate(frame);
+  assert.deepEqual(both.topPairs.map(p=>[p.selfName,p.teammateName,p.wins,p.total]),
+    [["丁奉","乐进",70,100]]);
+  assert.equal(both.self.length, 4);
+  for (const card of [...both.self,...both.teammate]) assert.equal(card.options.length, 1);
+  const split = calculate({...frame,poolKind:"split"});
+  assert.deepEqual(split.topPairs.map(p=>p.wins), [70,60]);
+  const locked = calculate({...frame,locks:{self:{state:"locked",id:2044}, teammate:open}});
+  assert.equal(locked.topPairs[0].selfId, 2044);
+  assert.deepEqual(locked.teammate.map(c=>c.id), [1996,2014]);
+  assert.ok(locked.teammate.every(c=>c.best));
+  assert.equal(calculate({order:"first",odd:pool.slice(0,2),even:pool.slice(2)}).eligibleCount, 1);
+});
+
 test("后手按奇偶位查表并拒绝不匹配的座次和未核实锁定状态", () => {
   const swapped = {
     ...query,

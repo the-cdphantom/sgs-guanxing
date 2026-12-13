@@ -122,6 +122,7 @@ export function mountTwoVTwo({
 <section class="window" role="dialog" aria-label="2v2 组阵推荐">
   <header class="head"><span class="brand">2v2 组阵</span><span class="month">${e(MONTH(twoVTwo.month))}</span><span class="spacer"></span><button data-act="fold">收起</button><button data-act="close">关闭</button></header>
   <div class="body">
+    <div class="meta source">数据来源：《22组阵胜率》${e(MONTH(twoVTwo.month))}</div>
     <p class="selection"></p>
     <div class="controls"><label>排序<select data-sort><option value="conservative">综合排序（兼顾场次）</option><option value="rate">纯按胜率</option></select></label><label><input type="checkbox" data-low>显示冷门搭配（≤50 场）</label><button data-act="refresh">刷新</button></div>
     <div class="results"></div>

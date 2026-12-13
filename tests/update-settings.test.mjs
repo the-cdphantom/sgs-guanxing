@@ -24,6 +24,10 @@ function fakeService() {
   };
   return {
     calls,
+    async setChannel(channel) {
+      state = { ...state, channel };
+      emit();
+    },
     getState: () => state,
     subscribe(fn) {
       listeners.add(fn);
@@ -59,6 +63,35 @@ function fakeService() {
     },
   };
 }
+
+test("手动渠道点击前不打开链接，不用缓存拼接下载地址", async (t) => {
+  const { dom, service, host, view, opened } = mount();
+  t.after(() => { view.destroy(); dom.window.close(); });
+  const select = host.querySelector("[data-update-channel]");
+  const change = async id => {
+    select.value = id;
+    select.dispatchEvent(new dom.window.Event("change"));
+    await Promise.resolve();
+  };
+  assert.equal(select.value, "github");
+  for (const [id, url] of [
+    ["baidu", "https://pan.baidu.com/s/1LGDyKzEU2cPie4QM62hJ7g?pwd=guhp"],
+    ["quark", "https://pan.quark.cn/s/7c1c4c7bf4c8?pwd=nkFa"],
+  ]) {
+    await change(id);
+    const link = host.querySelector(".update-drive a");
+    assert.equal(link.href, url);
+    assert.equal(link.rel, "noopener noreferrer");
+    assert.equal(link.target, "_blank");
+    assert.equal(link.parentNode.hidden, false);
+    assert.equal(host.querySelector(".update-online").hidden, true);
+    assert.equal(opened.length, 0);
+  }
+  service.setChannel = async () => { throw new Error("store"); };
+  await change("github");
+  assert.equal(select.value, "quark");
+  assert.match(host.textContent, /没保存成功/);
+});
 
 function mount() {
   const dom = new JSDOM("<!doctype html><body><div id=host></div></body>", {

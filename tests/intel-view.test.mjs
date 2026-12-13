@@ -339,6 +339,21 @@ test("面板接入两类视图：切换、筛选、分页和头像失败占位",
     }
     assert.equal(ui.querySelector(".tools .author-links"), null);
     const tab = ui.querySelector(".tab");
+    const note = ui.querySelector(".page-note");
+    assert.equal(note.textContent, "特别鸣谢 @gosong @馆叔 @暗鹊");
+    assert.equal(note.querySelectorAll('a[target="_blank"][rel="noopener noreferrer"]').length, 3);
+    assert.equal(ui.querySelector(".author-links button").textContent, "加入交流群");
+    for (const [value, expected] of Object.entries({
+      upcoming: "此身抱薪，可负丹鼎，五十四年春秋昭炎汉长明",
+      intel: "君同日月，国若山河，吾不敢舍昼夜",
+      landlord: "这千里凉州，我董卓便是天",
+      draws: "行文论七子，建安有贤，千秋之幸",
+      audio: "三界无公道，四海我独行",
+    })) {
+      tab.value = value;
+      tab.dispatchEvent(new window.Event("change", { bubbles: true }));
+      assert.equal(note.textContent, expected);
+    }
     tab.value = "landlord";
     tab.dispatchEvent(new window.Event("change", { bubbles: true }));
     assert.equal(tab.value, "landlord");

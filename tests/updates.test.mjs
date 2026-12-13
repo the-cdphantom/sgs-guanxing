@@ -41,6 +41,50 @@ function harness({ secure = true, values = new Map(), request, lock, clock, onli
   return { service, values, win };
 }
 
+test("网盘只保存渠道标识，跨页面暂停查版，切回后恢复原自动检查设置", async (t) => {
+  const requests = [];
+  const request = async url => { requests.push(url); return release("0.1.2"); };
+  const { service, values } = harness({ request });
+  t.after(() => service.destroy());
+  await service.setAuto(false);
+  await service.setChannel("baidu");
+  assert.equal(values.get("updates:channel"), "baidu");
+  await assert.rejects(service.setChannel("https://example.org/"));
+  const other = harness({ request, values }).service;
+  t.after(() => other.destroy());
+  assert.equal((await other.check()).channel, "baidu");
+  await other.setChannel("quark");
+  await other.check({ manual: true });
+  assert.deepEqual(requests, []);
+  await other.setChannel("github");
+  assert.equal(other.getState().auto, false);
+  await other.check({ manual: true });
+  assert.deepEqual(requests, config.channels.map(c => c.manifestUrl));
+  assert.ok(other.getInstallLink("main"));
+  await other.setChannel("baidu");
+  assert.equal(other.getInstallLink("main"), null);
+});
+
+test("检查中切换网盘会取消在途请求，回到在线检查时不会卡在正在检查", async t => {
+  let notify, calls = 0;
+  const started = new Promise(resolve => { notify = resolve; });
+  const { service, values } = harness({ request: async (_, { signal }) => {
+    if (++calls > 1) return release("0.1.2");
+    notify(signal);
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("abort"))));
+  } });
+  t.after(() => service.destroy());
+  const pending = service.check({ manual: true });
+  const signal = await started;
+  await service.setChannel("quark");
+  await pending;
+  assert.ok(signal.aborted);
+  assert.equal(calls, 1);
+  assert.equal(values.has("updates:result"), false);
+  await service.setChannel("github");
+  assert.equal((await service.check({ manual: true })).status, "available");
+});
+
 test("版本按数字段比较，签名防篡改，构建拒绝非 HTTPS 和重复地址", async () => {
   assert.ok(compareVersions("0.1.10", "0.1.9") > 0);
   assert.throws(() => compareVersions("0.01.0", "0.1.0"));

@@ -55,6 +55,28 @@ test("内置月表与核对清单对账，包括严格大于 50 场的计数", a
       unique: 403,
       unmatched: 19,
     });
+    if (manifest.configSha256 === "3ce6b9e187145ee96be796efcc85220fa4a28fdc43fc65c2a89967d3bdda45ca") {
+      const lookup = id => manifest.names[manifest.idToNameIndex[id]];
+      assert.equal(new Set(Object.values(manifest.idToNameIndex)).size, 755);
+      assert.equal(Object.keys(manifest.idToNameIndex).length, 781);
+      assert.equal(manifest.runtimeResolved, 352);
+      assert.equal(lookup(2), "关羽");
+      assert.equal(lookup(61), "界关羽");
+      for (const [name, formal, trial] of [
+        ["SP赵云",524,1252], ["神关羽",201,281], ["神刘备",209,282],
+        ["神张辽",211,280], ["谋周瑜",1630,1921], ["谋程昱",1681,1922],
+        ["谋胡车儿",1663,1664], ["鲍三娘",515,1253],
+      ]) {
+        assert.equal(lookup(formal), name);
+        assert.equal(lookup(trial), undefined);
+      }
+      for (const [id, name] of [
+        [294,"曹植"], [1406,"界曹植"], [1341,"乐曹植"], [1724,"伍孚"], [445,"张梁"],
+        [51,"张郃"], [1729,"荀勖"], [423,"蔡邕"], [1741,"谋胡烈"],
+        [2044,"丁奉"], [1990,"丁奉"], [1731,"于毒"], [1732,"于毒"],
+      ]) assert.equal(lookup(id), name);
+      for (const id of [1340,1721,1410,1621,1730,1403,20700,20715,342]) assert.equal(lookup(id), undefined);
+    }
   }
 });
 

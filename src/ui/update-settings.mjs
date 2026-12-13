@@ -1,6 +1,7 @@
 import { chinaTime } from "../core.mjs";
+import { updateChoices, updateChoice } from "../updates/channels.mjs";
 
-export const UPDATE_CSS = `.update-panel{display:grid;gap:9px;padding:12px 14px;border:1px solid var(--yjcm-stargazer-border);border-radius:9px;background:var(--yjcm-stargazer-card)}.update-panel h4{margin:0;font-size:14px;color:var(--yjcm-stargazer-accent)}.update-meta{font-size:11px;color:var(--yjcm-stargazer-muted);line-height:1.7}.update-panel label{display:flex;align-items:center;gap:6px;font-size:12px}.update-actions{display:flex;gap:8px;flex-wrap:wrap}.update-actions button{font-size:11px;padding:4px 9px}.update-status{font-size:12px;line-height:1.6;color:var(--yjcm-stargazer-muted);margin:0;min-height:18px}.update-status.error{color:var(--yjcm-stargazer-bad)}.update-links{display:flex;gap:8px;flex-wrap:wrap}.update-links button{font-size:11px;padding:4px 9px}.update-manual{font-size:11px;color:var(--yjcm-stargazer-muted);display:flex;gap:8px;flex-wrap:wrap}.update-manual a{color:var(--yjcm-stargazer-link)}@media(max-width:600px){.update-panel{padding:10px}.update-actions,.update-links{flex-direction:column;align-items:stretch}.update-actions button,.update-links button{width:100%}}`;
+export const UPDATE_CSS = `.update-panel{display:grid;gap:9px;padding:12px 14px;border:1px solid var(--yjcm-stargazer-border);border-radius:9px;background:var(--yjcm-stargazer-card)}.update-panel h4{margin:0;font-size:14px;color:var(--yjcm-stargazer-accent)}.update-meta{font-size:11px;color:var(--yjcm-stargazer-muted);line-height:1.7}.update-panel label{display:flex;align-items:center;gap:6px;font-size:12px}.update-actions{display:flex;gap:8px;flex-wrap:wrap}.update-actions button{font-size:11px;padding:4px 9px}.update-status{font-size:12px;line-height:1.6;color:var(--yjcm-stargazer-muted);margin:0;min-height:18px}.update-status.error{color:var(--yjcm-stargazer-bad)}.update-links{display:flex;gap:8px;flex-wrap:wrap}.update-links button{font-size:11px;padding:4px 9px}.update-manual{font-size:11px;color:var(--yjcm-stargazer-muted);display:flex;gap:8px;flex-wrap:wrap}.update-panel [hidden]{display:none!important}.update-online{display:grid;gap:8px}.update-panel select{font:inherit;max-width:100%;padding:4px}.update-drive{display:flex;gap:8px;flex-wrap:wrap;font-size:12px}.update-drive a,.update-manual a{color:var(--yjcm-stargazer-link)}@media(max-width:600px){.update-panel{padding:10px}.update-actions,.update-links{flex-direction:column;align-items:stretch}.update-actions button,.update-links button{width:100%}}`;
 
 const statusText = {
   unconfigured: "还没接入更新地址",
@@ -21,7 +22,19 @@ export function mountUpdateSettings({ document, container, service }) {
   const root = document.createElement("section");
   root.className = "update-panel";
   root.innerHTML =
-    '<h4>插件更新</h4><p class="update-meta"><span data-update-version></span> · <span data-update-checked></span></p><label><input type="checkbox" data-update-auto> 自动检查更新</label><div class="update-actions"><button type="button" data-update-check>立即检查更新</button></div><p class="update-status" role="status" aria-live="polite"></p><div class="update-links"></div><div class="update-manual"></div>';
+    `<h4>插件更新</h4>
+    <div class="update-meta"><span data-update-version></span> · <span data-update-checked></span></div>
+    <label>更新渠道 <select data-update-channel></select></label>
+    <div class="update-online">
+      <label><input type="checkbox" data-update-auto> 自动检查更新</label>
+      <div class="update-actions"><button type="button" data-update-check>立即检查更新</button></div>
+    </div>
+    <div class="update-drive" hidden>
+      <a target="_blank" rel="noopener noreferrer"></a>
+      <span></span>
+    </div>
+    <p class="update-status" role="status" aria-live="polite"></p>
+    <div class="update-links"></div><div class="update-manual"></div>`;
   container.append(root);
   const version = root.querySelector("[data-update-version]");
   const checked = root.querySelector("[data-update-checked]");
@@ -30,6 +43,15 @@ export function mountUpdateSettings({ document, container, service }) {
   const status = root.querySelector(".update-status");
   const links = root.querySelector(".update-links");
   const manual = root.querySelector(".update-manual");
+  const online = root.querySelector(".update-online");
+  const drive = root.querySelector(".update-drive");
+  const channel = root.querySelector("[data-update-channel]");
+  for (const choice of updateChoices) {
+    const option = document.createElement("option");
+    option.value = choice.id;
+    option.textContent = choice.label + (choice.url ? "（手动）" : "（在线检查）");
+    channel.append(option);
+  }
   let state = service.getState?.() || {
     currentVersion: "",
     auto: true,
@@ -42,6 +64,23 @@ export function mountUpdateSettings({ document, container, service }) {
   let localError = "";
   function render() {
     version.textContent = "当前版本 " + (state.currentVersion || "未知");
+    const choice = updateChoice(state.channel);
+    channel.value = choice.id;
+    online.hidden = Boolean(choice.url);
+    drive.hidden = !choice.url;
+    links.replaceChildren();
+    manual.replaceChildren();
+    status.classList.toggle("error", Boolean(localError));
+    const anchor = drive.querySelector("a");
+    if (choice.url) {
+      checked.textContent = "手动更新";
+      anchor.href = choice.url;
+      anchor.textContent = "打开" + choice.label;
+      drive.querySelector("span").textContent = "提取码 " + new URL(choice.url).searchParams.get("pwd");
+      status.textContent = localError || "下载 .user.js 文件后，在油猴里覆盖安装。插件已暂停查版，油猴自身的更新设置不变。";
+      return;
+    }
+    anchor.removeAttribute("href");
     checked.textContent = state.checkedAt
       ? "上次检查：" + chinaTime(state.checkedAt)
       : "还没检查过";
@@ -58,8 +97,6 @@ export function mountUpdateSettings({ document, container, service }) {
             state.candidate +
             "，上次检查已超过 24 小时，请点「立即检查更新」"
         : statusText[state.status] || "暂时查不到更新");
-    status.classList.toggle("error", Boolean(localError));
-    links.replaceChildren();
     if (state.status === "available" && Array.isArray(state.links)) {
       for (const link of state.links) {
         const button = document.createElement("button");
@@ -84,7 +121,6 @@ export function mountUpdateSettings({ document, container, service }) {
         links.append(button);
       }
     }
-    manual.replaceChildren();
     const showManual =
       Array.isArray(state.manualLinks) &&
       state.manualLinks.length &&
@@ -111,6 +147,18 @@ export function mountUpdateSettings({ document, container, service }) {
       }
     }
   }
+  channel.addEventListener("change", async () => {
+    channel.disabled = true;
+    localError = "";
+    try {
+      await service.setChannel(channel.value);
+    } catch {
+      localError = "渠道没保存成功，请再试一次。";
+    } finally {
+      channel.disabled = false;
+      render();
+    }
+  });
   auto.addEventListener("change", async () => {
     const next = auto.checked;
     localError = "";
