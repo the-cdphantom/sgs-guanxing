@@ -513,6 +513,7 @@ export function mountTwoVTwo({
       unsubscribe?.();
       requestId++;
       dragStop?.();
+      pageLayer?.destroy();
       host?.remove();
       host = null;
       open = false;

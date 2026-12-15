@@ -41,6 +41,19 @@ function harness({ secure = true, values = new Map(), request, lock, clock, onli
   return { service, values, win };
 }
 
+test("浏览器拒绝 Web Locks 时跳过自动请求，手动检查仍需验签", async (t) => {
+  let calls = 0;
+  const { service } = harness({
+    lock: async () => { throw new DOMException("Denied", "SecurityError"); },
+    request: async () => { calls++; return release("0.1.2"); },
+  });
+  t.after(() => service.destroy());
+  await service.check();
+  assert.equal(calls, 0);
+  assert.equal((await service.check({ manual: true })).candidate, "0.1.2");
+  assert.equal(calls, 2);
+});
+
 test("网盘只保存渠道标识，跨页面暂停查版，切回后恢复原自动检查设置", async (t) => {
   const requests = [];
   const request = async url => { requests.push(url); return release("0.1.2"); };

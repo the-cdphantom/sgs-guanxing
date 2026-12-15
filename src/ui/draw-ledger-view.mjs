@@ -1,3 +1,5 @@
+import { createDrawShare } from "./draw-share-card.mjs";
+import { canShareSinglePool } from "../draw-ledger/luck-rating.mjs";
 import { FAMILIES } from "../draw-ledger/catalog.mjs";
 
 export const DRAW_CATEGORIES = Object.freeze([
@@ -39,7 +41,7 @@ export function poolCategory(pool) {
 const categoryLabel = (key) =>
   DRAW_CATEGORIES.find((entry) => entry.key === key)?.label || "其他活动";
 
-export const DRAW_CSS = `.draw-ledger{display:grid;gap:12px;min-width:0;font-size:13px}.draw-categories{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--yjcm-stargazer-border);padding-bottom:8px}.draw-categories button{padding:7px 11px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--yjcm-stargazer-muted);font-size:12px}.draw-categories button[aria-selected="true"]{background:var(--yjcm-stargazer-tag);border-color:var(--yjcm-stargazer-goldBorder);color:var(--yjcm-stargazer-accent)}.draw-categories button:focus-visible{outline:2px solid var(--yjcm-stargazer-accent);outline-offset:2px}.draw-category-select{display:none;width:100%;padding:8px 10px;border:1px solid var(--yjcm-stargazer-border);border-radius:7px;background:var(--yjcm-stargazer-input);color:var(--yjcm-stargazer-text);font:inherit}.draw-status{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--yjcm-stargazer-muted);font-size:12px}.draw-status .dot{width:7px;height:7px;border-radius:50%;background:var(--yjcm-stargazer-accent)}.draw-status .dot.waiting{background:var(--yjcm-stargazer-warning)}.draw-status .dot.unsupported{background:var(--yjcm-stargazer-bad)}.draw-actions{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}.draw-body{display:grid;grid-template-columns:minmax(180px,260px) minmax(0,1fr);gap:12px;min-height:0}.draw-pools{display:flex;flex-direction:column;gap:10px;min-width:0;max-height:min(62vh,680px);overflow:auto;padding-right:2px}.draw-group-title{font-size:11px;color:var(--yjcm-stargazer-muted);padding:4px 2px;border-bottom:1px solid var(--yjcm-stargazer-border);margin-top:2px}.draw-pool{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;padding:7px 9px;border:1px solid var(--yjcm-stargazer-border);border-radius:8px;background:var(--yjcm-stargazer-card);color:var(--yjcm-stargazer-text);cursor:pointer}.draw-pool:hover{background:var(--yjcm-stargazer-hover)}.draw-pool[aria-pressed="true"]{border-color:var(--yjcm-stargazer-goldBorder);box-shadow:0 0 0 1px var(--yjcm-stargazer-goldBorder)}.draw-pool b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.draw-pool small{font-size:11px;color:var(--yjcm-stargazer-muted)}.draw-main{min-width:0;display:flex;flex-direction:column;gap:12px}.draw-card{border:1px solid var(--yjcm-stargazer-border);border-radius:10px;background:var(--yjcm-stargazer-card);padding:12px 14px;min-width:0}.draw-card h3{margin:0 0 6px;font-size:16px}.draw-card h4{margin:10px 0 6px;font-size:13px}.draw-meta{font-size:12px;color:var(--yjcm-stargazer-muted);line-height:1.8}.draw-note{font-size:11px;color:var(--yjcm-stargazer-muted);line-height:1.7;margin-top:6px}.draw-stats{display:flex;gap:18px;flex-wrap:wrap;margin:8px 0}.draw-stats div{min-width:78px}.draw-stats b{display:block;font-size:20px;color:var(--yjcm-stargazer-accent)}.draw-stats small{font-size:11px;color:var(--yjcm-stargazer-muted)}.draw-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.draw-hit{display:flex;justify-content:space-between;gap:10px;padding:6px 8px;border-left:3px solid var(--yjcm-stargazer-goldBorder);background:var(--yjcm-stargazer-tag);border-radius:0 6px 6px 0}.draw-hit b{color:var(--yjcm-stargazer-accent)}.draw-hit small{display:block;color:var(--yjcm-stargazer-muted);font-size:11px}.draw-batch{border:1px solid var(--yjcm-stargazer-border);border-radius:8px;padding:8px 10px;margin:6px 0}.draw-batch-head{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--yjcm-stargazer-muted)}.draw-batch-head b{color:var(--yjcm-stargazer-text)}.draw-items{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:5px;font-size:12px}.draw-items span{color:var(--yjcm-stargazer-text)}.draw-items .key{color:var(--yjcm-stargazer-accent);font-weight:600}.draw-prob{display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:6px}.draw-prob-head,.draw-prob-row{display:grid;grid-template-columns:minmax(120px,1.5fr) repeat(3,minmax(70px,.7fr));gap:8px;padding:4px 7px;border-radius:4px}.draw-prob-head{color:var(--yjcm-stargazer-muted);font-size:11px;border-bottom:1px solid var(--yjcm-stargazer-border)}.draw-prob-row:nth-child(even){background:var(--yjcm-stargazer-tag)}.draw-prob-row span:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}.draw-keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:5px 12px;max-height:240px;overflow:auto;margin-top:6px}.draw-key{display:flex;align-items:center;gap:6px;font-size:12px;min-width:0}.draw-key label{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0;flex:1;cursor:pointer}.draw-key span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.draw-key .draw-min{flex-basis:100%;margin-left:17px;font-size:10px;color:var(--yjcm-stargazer-muted);white-space:nowrap}.draw-key button{font-size:11px;padding:2px 6px}.draw-pager{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--yjcm-stargazer-muted)}.draw-empty{padding:24px;border:1px dashed var(--yjcm-stargazer-border);border-radius:10px;color:var(--yjcm-stargazer-muted);line-height:1.9}.draw-clear{background:transparent;color:var(--yjcm-stargazer-bad);border-color:var(--yjcm-stargazer-bad)}.draw-error{color:var(--yjcm-stargazer-bad);font-size:12px}.draw-loading{color:var(--yjcm-stargazer-muted);padding:12px}@media(max-width:760px){.draw-body{grid-template-columns:1fr}.draw-pools{max-height:220px}.draw-actions{width:100%;margin-left:0}.draw-categories{display:none}.draw-category-select{display:block}.draw-prob-head,.draw-prob-row{grid-template-columns:minmax(96px,1.4fr) repeat(3,minmax(52px,.7fr));gap:4px;font-size:11px}}`;
+export const DRAW_CSS = `.draw-ledger{display:grid;gap:12px;min-width:0;font-size:13px}.draw-categories{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--yjcm-stargazer-border);padding-bottom:8px}.draw-categories button{padding:7px 11px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--yjcm-stargazer-muted);font-size:12px}.draw-categories button[aria-selected="true"]{background:var(--yjcm-stargazer-tag);border-color:var(--yjcm-stargazer-goldBorder);color:var(--yjcm-stargazer-accent)}.draw-categories button:focus-visible{outline:2px solid var(--yjcm-stargazer-accent);outline-offset:2px}.draw-category-select{display:none;width:100%;padding:8px 10px;border:1px solid var(--yjcm-stargazer-border);border-radius:7px;background:var(--yjcm-stargazer-input);color:var(--yjcm-stargazer-text);font:inherit}.draw-status{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--yjcm-stargazer-muted);font-size:12px}.draw-status .dot{width:7px;height:7px;border-radius:50%;background:var(--yjcm-stargazer-accent)}.draw-status .dot.waiting{background:var(--yjcm-stargazer-warning)}.draw-status .dot.unsupported{background:var(--yjcm-stargazer-bad)}.draw-actions{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}.draw-share-button{margin-top:10px;padding:5px 10px;border:1px solid var(--yjcm-stargazer-goldBorder);border-radius:7px;background:var(--yjcm-stargazer-button);color:var(--yjcm-stargazer-accent);font-size:12px;cursor:pointer}.draw-body{display:grid;grid-template-columns:minmax(180px,260px) minmax(0,1fr);gap:12px;min-height:0}.draw-pools{display:flex;flex-direction:column;gap:10px;min-width:0;max-height:min(62vh,680px);overflow:auto;padding-right:2px}.draw-group-title{font-size:11px;color:var(--yjcm-stargazer-muted);padding:4px 2px;border-bottom:1px solid var(--yjcm-stargazer-border);margin-top:2px}.draw-pool{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;padding:7px 9px;border:1px solid var(--yjcm-stargazer-border);border-radius:8px;background:var(--yjcm-stargazer-card);color:var(--yjcm-stargazer-text);cursor:pointer}.draw-pool:hover{background:var(--yjcm-stargazer-hover)}.draw-pool[aria-pressed="true"]{border-color:var(--yjcm-stargazer-goldBorder);box-shadow:0 0 0 1px var(--yjcm-stargazer-goldBorder)}.draw-pool b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.draw-pool small{font-size:11px;color:var(--yjcm-stargazer-muted)}.draw-main{min-width:0;display:flex;flex-direction:column;gap:12px}.draw-card{border:1px solid var(--yjcm-stargazer-border);border-radius:10px;background:var(--yjcm-stargazer-card);padding:12px 14px;min-width:0}.draw-card h3{margin:0 0 6px;font-size:16px}.draw-card h4{margin:10px 0 6px;font-size:13px}.draw-meta{font-size:12px;color:var(--yjcm-stargazer-muted);line-height:1.8}.draw-note{font-size:11px;color:var(--yjcm-stargazer-muted);line-height:1.7;margin-top:6px}.draw-stats{display:flex;gap:18px;flex-wrap:wrap;margin:8px 0}.draw-stats div{min-width:78px}.draw-stats b{display:block;font-size:20px;color:var(--yjcm-stargazer-accent)}.draw-stats small{font-size:11px;color:var(--yjcm-stargazer-muted)}.draw-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.draw-hit{display:flex;justify-content:space-between;gap:10px;padding:6px 8px;border-left:3px solid var(--yjcm-stargazer-goldBorder);background:var(--yjcm-stargazer-tag);border-radius:0 6px 6px 0}.draw-hit b{color:var(--yjcm-stargazer-accent)}.draw-hit small{display:block;color:var(--yjcm-stargazer-muted);font-size:11px}.draw-batch{border:1px solid var(--yjcm-stargazer-border);border-radius:8px;padding:8px 10px;margin:6px 0}.draw-batch-head{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--yjcm-stargazer-muted)}.draw-batch-head b{color:var(--yjcm-stargazer-text)}.draw-items{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:5px;font-size:12px}.draw-items span{color:var(--yjcm-stargazer-text)}.draw-items .key{color:var(--yjcm-stargazer-accent);font-weight:600}.draw-prob{display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:6px}.draw-prob-head,.draw-prob-row{display:grid;grid-template-columns:minmax(120px,1.5fr) repeat(3,minmax(70px,.7fr));gap:8px;padding:4px 7px;border-radius:4px}.draw-prob-head{color:var(--yjcm-stargazer-muted);font-size:11px;border-bottom:1px solid var(--yjcm-stargazer-border)}.draw-prob-row:nth-child(even){background:var(--yjcm-stargazer-tag)}.draw-prob-row span:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}.draw-keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:5px 12px;max-height:240px;overflow:auto;margin-top:6px}.draw-key{display:flex;align-items:center;gap:6px;font-size:12px;min-width:0}.draw-key label{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0;flex:1;cursor:pointer}.draw-key span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.draw-key .draw-min{flex-basis:100%;margin-left:17px;font-size:10px;color:var(--yjcm-stargazer-muted);white-space:nowrap}.draw-key button{font-size:11px;padding:2px 6px}.draw-pager{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--yjcm-stargazer-muted)}.draw-empty{padding:24px;border:1px dashed var(--yjcm-stargazer-border);border-radius:10px;color:var(--yjcm-stargazer-muted);line-height:1.9}.draw-clear{background:transparent;color:var(--yjcm-stargazer-bad);border-color:var(--yjcm-stargazer-bad)}.draw-error{color:var(--yjcm-stargazer-bad);font-size:12px}.draw-loading{color:var(--yjcm-stargazer-muted);padding:12px}@media(max-width:760px){.draw-body{grid-template-columns:1fr}.draw-pools{max-height:220px}.draw-actions{width:100%;margin-left:0}.draw-categories{display:none}.draw-category-select{display:block}.draw-prob-head,.draw-prob-row{grid-template-columns:minmax(96px,1.4fr) repeat(3,minmax(52px,.7fr));gap:4px;font-size:11px}}`;
 
 const familyName = (family) => FAMILIES[family] || "抽奖";
 const percent = (rate) => `${(Number(rate) * 100).toFixed(1)}%`;
@@ -149,6 +151,7 @@ const captureLabel = {
 
 export function createDrawLedgerView({ document, ledger, download }) {
   let root = null,
+    share = null,
     container = null,
     unsubscribe = null,
     categoryTabs = null,
@@ -178,11 +181,27 @@ export function createDrawLedgerView({ document, ledger, download }) {
     if (container && scroll != null) container.scrollTop = scroll;
   }
 
+  function openShare(initialMode) {
+    if (!share) return;
+    void share.open({
+      detail,
+      selectedPool: pools.find((pool) => pool.key === selected) || null,
+      poolList: pools,
+      initialMode,
+    });
+  }
+
   function shell() {
     root = document.createElement("section");
     root.className = "draw-ledger";
     root.setAttribute("aria-label", "抽卡记录");
-    root.innerHTML = `<div class="draw-status"><span class="dot"></span><span class="capture"></span><span class="extra"></span><span class="draw-actions"><button type="button" data-draw="export">导出记录</button><button type="button" data-draw="clear" class="draw-clear">清空记录</button></span></div><p class="draw-error" hidden></p><div class="draw-categories" role="tablist" aria-label="活动大类">${DRAW_CATEGORIES.map((entry) => `<button type="button" role="tab" data-draw-category="${entry.key}" aria-selected="false">${entry.label}</button>`).join("")}</div><select class="draw-category-select" aria-label="活动大类">${DRAW_CATEGORIES.map((entry) => `<option value="${entry.key}">${entry.label}</option>`).join("")}</select><div class="draw-body"><aside class="draw-pools" aria-label="抽卡池"></aside><div class="draw-main"></div></div>`;
+    root.innerHTML = `<div class="draw-status"><span class="dot"></span><span class="capture"></span><span class="extra"></span><span class="draw-actions"><button type="button" data-draw="summary">本期总结</button><button type="button" data-draw="export">导出记录</button><button type="button" data-draw="clear" class="draw-clear">清空记录</button></span></div><p class="draw-error" hidden></p><div class="draw-categories" role="tablist" aria-label="活动大类">${DRAW_CATEGORIES.map((entry) => `<button type="button" role="tab" data-draw-category="${entry.key}" aria-selected="false">${entry.label}</button>`).join("")}</div><select class="draw-category-select" aria-label="活动大类">${DRAW_CATEGORIES.map((entry) => `<option value="${entry.key}">${entry.label}</option>`).join("")}</select><div class="draw-body"><aside class="draw-pools" aria-label="抽卡池"></aside><div class="draw-main"></div></div>`;
+    share = createDrawShare({
+      document,
+      container: root,
+      ledger,
+      pools,
+    });
     categoryTabs = root.querySelector(".draw-categories");
     categorySelect = root.querySelector(".draw-category-select");
     categoryTabs.addEventListener("click", (event) => {
@@ -211,11 +230,16 @@ export function createDrawLedgerView({ document, ledger, download }) {
     root
       .querySelector('[data-draw="clear"]')
       .addEventListener("click", clearLedger);
+    root
+      .querySelector('[data-draw="summary"]')
+      .addEventListener("click", () => openShare("period"));
     container.append(root);
   }
 
   function ensureShell() {
     if (root?.isConnected && root.parentNode === container) return;
+    share?.destroy();
+    share = null;
     root?.remove();
     if (container) container.replaceChildren();
     clearStep = 0;
@@ -466,6 +490,13 @@ export function createDrawLedgerView({ document, ledger, download }) {
               : "只算装插件以后的抽数，不等于游戏历史或保底。十连没法知道具体第几发出货，只显示在这次十连的范围内。",
       ),
     );
+    if (canShareSinglePool(pool).eligible) {
+      const shareButton = element("button", "draw-share-button", "分享抽卡记录");
+      shareButton.type = "button";
+      shareButton.dataset.draw = "share";
+      shareButton.addEventListener("click", () => openShare("single"));
+      card.append(shareButton);
+    }
     if (generalRecruit) {
       main.append(card);
     } else if (resource) {
@@ -860,9 +891,13 @@ export function createDrawLedgerView({ document, ledger, download }) {
   }
 
   unsubscribe = ledger.subscribe?.((next) => {
+    // A storage failure also emits a status. Reading again on that notification
+    // would enqueue another failed read forever and block all browser events.
+    const changed = next.revision !== state.revision;
     state = next;
-    if (root?.isConnected) void loadPools({ preserveDetail: true });
-    else dirty = true;
+    if (!root?.isConnected) dirty ||= changed;
+    else if (changed) void loadPools({ preserveDetail: true });
+    else renderStatus();
   });
 
   return {
@@ -879,6 +914,8 @@ export function createDrawLedgerView({ document, ledger, download }) {
     destroy() {
       token++;
       unsubscribe?.();
+      share?.destroy();
+      share = null;
       root?.remove();
       root = null;
       container = null;

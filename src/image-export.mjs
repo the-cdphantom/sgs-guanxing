@@ -114,7 +114,7 @@ export function imageNotes(report, scope) {
     scope === "ongoing"
       ? p?.current
         ? `活动周期：${p.current.startRaw} → ${p.current.endRaw}（北京时间）`
-        : "活动周期待更新"
+        : "当期按游戏配置显示"
       : p?.nextStart && p?.nextEnd
         ? `下期检索：${chinaTime(p.nextStart)} → ${chinaTime(p.nextEnd)}（北京时间）；下期候选，以正式公告为准`
         : "下期检索周期待更新；下期候选，以正式公告为准";

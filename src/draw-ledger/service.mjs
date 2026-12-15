@@ -8,6 +8,7 @@ import { usesPoolKeyRules } from "./key-rules.mjs";
 import { numberId, observeGameDraws } from "./protocol.mjs";
 import { isGeneralRecruitPool } from "./special-stats.mjs";
 import { DrawStore, summarizePool } from "./store.mjs";
+import { database } from "../browser-access.mjs";
 
 const JADE_PENDING_TTL = 2 * 86400000;
 const JADE_PENDING_LIMIT = 100;
@@ -22,7 +23,7 @@ export function createDrawLedger({
   win,
   page = win,
   loadCatalog,
-  store = new DrawStore(win.indexedDB),
+  store = new DrawStore(database(win)),
   now = Date.now,
   uuid = () => batchId(win.crypto),
 }) {
@@ -61,11 +62,11 @@ export function createDrawLedger({
     channel.onmessage = (event) => {
       if (event.data === "changed") changed(false);
     };
-  function schedule(fn) {
+  function schedule(fn, writing = true) {
     const job = queue.then(fn);
-    queue = job.catch(() =>
-      update({ error: "抽卡记录没存上，可能是浏览器空间不够或开启了无痕模式。" }),
-    );
+    queue = job.catch(() => {
+      if (writing) update({ error: "抽卡记录没存上，请检查网站存储权限和剩余空间。" });
+    });
     return job;
   }
 
@@ -202,7 +203,7 @@ export function createDrawLedger({
   const settleStaged = () => Promise.allSettled([...staged]);
   const read = async (fn) => {
     await settleStaged();
-    return schedule(fn);
+    return schedule(fn, false);
   };
 
   return {

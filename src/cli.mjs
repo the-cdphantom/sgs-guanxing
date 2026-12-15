@@ -121,6 +121,7 @@ async function scan() {
         official = await fetchOfficial(
           (html) => new JSDOM(html).window.document,
           (url) => fetchAnnouncementText(url, { fetcher: fetch }),
+          Date.now(), official,
         );
         await fs.mkdir(path.join(root, "data/official"), { recursive: true });
         await atomic(

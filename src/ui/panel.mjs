@@ -1,4 +1,5 @@
 import { installTheme } from "../theme.mjs";
+import { observeDOM, optional } from "../browser-access.mjs";
 import { installDrag } from "../drag.mjs";
 import { reportMarkdown, chinaTime } from "../core.mjs";
 import { escapeHTML as e } from "../html.mjs";
@@ -29,6 +30,7 @@ import {
 } from "./match-audio-settings.mjs";
 import { installPageLayer } from "./page-layer.mjs";
 import { UPDATE_CSS, mountUpdateSettings } from "./update-settings.mjs";
+import { updateChoice } from "../updates/channels.mjs";
 
 const CATEGORIES = [
   "活动商店",
@@ -85,7 +87,10 @@ export function mount({ document, gameDocument = document, services }) {
   const pageLayer = installPageLayer(host);
   const shadow = host.attachShadow({ mode: "open" });
   shadow.innerHTML = `<style>${CSS}${TABLE_CSS}${INTEL_CSS}${DRAW_CSS}${MATCH_AUDIO_CSS}${UPDATE_CSS}
-.launch{box-shadow:0 4px 24px #0008;padding:10px 17px;white-space:nowrap}
+.launch{box-shadow:0 4px 24px #0008;padding:10px 17px;white-space:nowrap;position:relative}
+.update-dot{position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:#d94a4a;pointer-events:none;box-shadow:0 0 0 2px var(--yjcm-stargazer-bg)}
+.update-dot[hidden]{display:none!important}
+.tools>summary{position:relative}
 .panel{position:fixed;inset:18px max(18px,calc((100vw - 1500px)/2));background:var(--yjcm-stargazer-bg);border:1px solid var(--yjcm-stargazer-border);border-radius:16px;padding:0;box-shadow:0 20px 80px #0007;display:grid;grid-template-rows:auto auto auto minmax(0,1fr) auto;gap:0;overflow:hidden}
 /* 锁定五行轨道：分类栏 display:none 时内容区仍占第 4 行，底部翻页栏固定在第 5 行。 */
 .panel>.header{grid-row:1}.panel>.filters{grid-row:2}.panel>.category-tabs{grid-row:3}.panel>.content{grid-row:4}.panel>.footer{grid-row:5}
@@ -108,11 +113,11 @@ export function mount({ document, gameDocument = document, services }) {
 .community img{display:block;width:auto;height:auto;max-width:min(92vw,440px);max-height:calc(94vh - 60px)}
 .community div{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px}
 @media(max-width:650px){.foot-notes{flex-basis:100%}.panel{inset:4px;border-radius:12px}.panel .header{padding:12px;flex-wrap:wrap;gap:10px}.period-line{max-width:220px}.top-actions{gap:4px}.panel h1{font-size:16px}.panel .filters{padding:12px 12px 8px;gap:10px}.panel .search{max-width:none;flex-basis:100%}.scope-tabs{display:none}.panel .scope-selects{display:flex;flex:1 1 100%;gap:6px}.panel .scope-selects .tab,.panel .scope-selects .kind{width:100%}.panel .category-tabs{padding:2px 12px 12px}.panel>.content{padding:0 12px 12px}.panel .footer{padding:8px 12px;gap:4px;flex-wrap:wrap}.panel .status{flex-basis:100%;text-align:left}.image-menu{top:110px;right:16px}.tools-body{top:110px;right:12px}}
-</style><button class="launch">✦ 观星问计</button>
+</style><button class="launch" type="button" aria-label="观星问计">✦ 观星问计<span class="update-dot" data-update-dot="launch" hidden aria-hidden="true"></span></button>
 <div class="panel" hidden role="dialog" aria-label="观星问计活动表格">
   <div class="header"><div class="heading"><span class="brand-mark" aria-hidden="true">✦</span><div class="brand-copy"><h1>观星问计</h1><span class="period-line">一将成名 · 等待检测</span></div><nav class="author-links" aria-label="作者信息"><a href="https://space.bilibili.com/323588945" target="_blank" rel="noopener noreferrer">作者@CDphantom</a><a href="https://ifdian.net/a/CDphantom" target="_blank" rel="noopener noreferrer">支持作者</a><button type="button" data-act="join-group" aria-haspopup="dialog">加入交流群</button></nav></div><div class="top-actions">
     <button data-act="scan">立即检测</button><button data-act="open-2v2">2v2 组阵</button><details class="image-tools"><summary>导出图片</summary><div class="image-menu"><button data-act="images-category">导出所选类别</button><button data-act="images-all">当期全部图片</button><button data-act="images-current">当期全部图片</button><button data-act="images-next">下期全部图片</button><small>完整类别 · 长表分页 · PNG / ZIP</small></div></details>
-    <details class="tools"><summary>更多</summary><div class="tools-body">
+    <details class="tools"><summary>更多<span class="update-dot" data-update-dot="tools" hidden aria-hidden="true"></span></summary><div class="tools-body">
       <div class="toolbar"><button data-act="html">导出报告</button><button data-act="md">导出 Markdown</button><button data-act="snapshot">保存记录</button><button data-act="import">导入旧记录对比</button><button data-act="changes">最近变化</button><button data-act="diagnostics">导出排查信息</button><button data-act="sample-2v2">导出 2v2 排查文件</button></div>
       <div class="toolbar"><button data-act="expand" aria-pressed="false">展开阅读</button><select class="theme" aria-label="配色模式"><option value="auto">跟随系统</option><option value="light">浅色模式</option><option value="dark">深色模式</option></select><button data-scope="official">官网当期表格</button><button data-scope="intel">武将资料</button><button data-scope="landlord">斗地主图鉴</button><button data-scope="draws">抽卡记录</button><button data-scope="audio">对局音效</button><button data-scope="generals">新增武将</button><button data-scope="diff">更新变动</button></div>
       <details class="settings"><summary>检测设置与历史记录</summary><label>游戏数据地址（一般留空即可）</label><input class="url" aria-label="游戏数据地址" placeholder="默认自动识别"><div class="toolbar"><label><input type="checkbox" data-setting="scanOnOpen">每次打开游戏都扫描</label><label><input type="checkbox" data-setting="auto">定时自动检测</label><label>间隔（分钟）<input data-setting="minutes" type="number" min="5" max="1440" value="30" style="width:85px"></label><button data-act="save">保存设置</button></div><p class="muted">默认需要手动点「立即检测」，也可勾选定时自动查，或进游戏 30 秒后自动查一次。</p><select class="history" aria-label="历史记录"><option value="">历史记录</option></select> <button data-act="history">下载这份记录</button></details>
@@ -157,7 +162,7 @@ export function mount({ document, gameDocument = document, services }) {
   const theme = installTheme(host, $(".theme"), {
     load: () => services.preferences.get("theme"),
     save: (value) => services.preferences.set("theme", value),
-    media: win.matchMedia?.("(prefers-color-scheme: dark)"),
+    media: optional(() => win.matchMedia?.("(prefers-color-scheme: dark)")),
     onError: (err) => status("配色保存失败：" + err.message, true),
   });
   const twoVTwoWindow = mountTwoVTwo({
@@ -170,10 +175,7 @@ export function mount({ document, gameDocument = document, services }) {
     services,
     canRelease: () => !twoVTwoWindow?.open,
   });
-  const themeObserver = new win.MutationObserver(() =>
-    twoVTwoWindow?.syncTheme(),
-  );
-  themeObserver.observe(host, {
+  const themeObserver = observeDOM(win, () => twoVTwoWindow?.syncTheme(), host, {
     attributes: true,
     attributeFilter: ["data-theme"],
   });
@@ -240,10 +242,12 @@ export function mount({ document, gameDocument = document, services }) {
     }
     $(".summary").innerHTML = summaryHTML(r);
     const currentPeriod = r.period?.current;
-    $(".period-line").textContent = currentPeriod
-      ? `${currentPeriod.startRaw.slice(5, 10)} — ${currentPeriod.endRaw.slice(5, 10)} · 当期 ${r.activityGroups?.ongoing?.length || 0} / 下期 ${r.activityGroups?.upcoming?.length || 0}`
-      : "周期待更新";
-    $(".period-line").title = r.officialWarning || r.period?.message || "";
+    const issue = tab === "upcoming" ? r.period?.next : currentPeriod;
+    const date = issue
+      ? `${issue.startRaw.slice(5, 10)} — ${issue.endRaw.slice(5, 10)}`
+      : "未对照官网公告";
+    $(".period-line").textContent = `${date} · 当期 ${r.activityGroups?.ongoing?.length || 0} / ${r.period?.next ? "下期" : "下期候选"} ${r.activityGroups?.upcoming?.length || 0}`;
+    $(".period-line").title = [r.officialWarning, r.period?.message].filter(Boolean).join(" ");
     if (tab === "intel" || tab === "landlord") {
       renderIntel(r);
       updateHistory();
@@ -279,7 +283,7 @@ export function mount({ document, gameDocument = document, services }) {
     $(".content").innerHTML =
       tab === "ongoing" || tab === "upcoming"
         ? activityTables(visible) ||
-          '<p class="empty">这一类目前没有活动。</p>'
+          `<p class="empty">${kind || query ? "请试试清除搜索或分类。" : tab === "upcoming" ? "暂未发现下期预告，配置更新后可重新检测。" : "暂未发现当期活动，请稍后重新检测。"}</p>`
         : rows
             .slice(page * pageSize, (page + 1) * pageSize)
             .map((row) =>
@@ -345,6 +349,7 @@ export function mount({ document, gameDocument = document, services }) {
           }))
         : shown?.activityGroups?.[tab] || [];
     const found = new Set(rows.map((row) => row.category));
+    if (shown && (activityTab || tab === "official") && !found.has(kind)) kind = "";
     const categories = [
       ...CATEGORIES,
       ...[...found].filter((c) => !CATEGORIES.includes(c)),
@@ -589,6 +594,41 @@ export function mount({ document, gameDocument = document, services }) {
     save: (pos) => services.preferences.set("launcher-position", pos),
     win,
   });
+  const launchButton = $(".launch");
+  const launchDot = $('[data-update-dot="launch"]');
+  const toolsSummary = $(".tools > summary");
+  const toolsDot = $('[data-update-dot="tools"]');
+  const defaultLaunchTitle = launchButton.title || "点击打开；拖动调整位置（自动保存）";
+  function applyUpdateDot(updateState) {
+    const candidate = updateState?.candidate || "";
+    const hasUpdate = Boolean(
+      updateState &&
+        !updateChoice(updateState.channel).url &&
+        updateState.status === "available",
+    );
+    launchDot.hidden = !hasUpdate;
+    toolsDot.hidden = !hasUpdate;
+    const label = hasUpdate
+      ? `观星问计（发现新版${candidate ? " v" + candidate : ""}）`
+      : "观星问计";
+    launchButton.setAttribute("aria-label", label);
+    launchButton.title = hasUpdate ? label : defaultLaunchTitle;
+    toolsSummary.title = hasUpdate && candidate ? `更多（发现新版 v${candidate}）` : "";
+  }
+  let unsubscribeUpdates = null;
+  try {
+    if (typeof services.updates?.subscribe === "function")
+      unsubscribeUpdates = services.updates.subscribe(applyUpdateDot) || null;
+  } catch {
+    applyUpdateDot(null);
+  }
+  // A page can close a manual popover without removing the DOM node.
+  // In that case the native hidden state would conceal the only launcher.
+  host.addEventListener("toggle", (event) => {
+    if (event.newState === "closed" && host.isConnected && !host.hidden &&
+        !optional(() => host.matches(":popover-open")))
+      host.removeAttribute("popover");
+  });
   function show() {
     avatarOverlay?.clearHover();
     $(".panel").hidden = false;
@@ -689,7 +729,8 @@ export function mount({ document, gameDocument = document, services }) {
     hide,
     destroy() {
       unsubscribe();
-      themeObserver.disconnect();
+      unsubscribeUpdates?.();
+      themeObserver?.disconnect();
       avatarOverlay?.destroy();
       twoVTwoWindow?.destroy();
       drawView?.destroy();
@@ -697,6 +738,7 @@ export function mount({ document, gameDocument = document, services }) {
       updateSettings?.destroy();
       theme.destroy();
       stopDrag();
+      pageLayer.destroy();
       host.remove();
     },
   };

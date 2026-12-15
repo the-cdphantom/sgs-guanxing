@@ -128,10 +128,9 @@ const meta = [
   "// @namespace    local.yjcm.stargazer",
   "// @version      " + metadata.version,
   "// @description  观星问计：一将成名活动配置、武将资料、斗地主图鉴与 2v2 组阵",
-  "// @match        https://web.sanguosha.com/10/pc",
-  "// @match        https://web.sanguosha.com/10/pc/*",
-  "// @match        http://web.sanguosha.com/10/pc",
-  "// @match        http://web.sanguosha.com/10/pc/*",
+  "// @match        *://*.sanguosha.com/10/*",
+  "// @match        *://*.sanguosha.com/x/*",
+  "// @match        *://*.sanguosha.com/10th/*",
   "// @grant        GM_xmlhttpRequest",
   "// @grant        unsafeWindow",
   "// @connect      sanguosha.com",
@@ -166,7 +165,11 @@ await build({
   bundle: true,
   format: "iife",
   target,
-  banner: { js: meta + "\n// Update configuration SHA-256: " + updateConfigHash + "\n" + notice },
+  // This runs before static imports unpack the embedded tables. Never print
+  // exception text, the page address or script-manager objects here.
+  banner: { js: meta + "\n// Update configuration SHA-256: " + updateConfigHash + "\n" + notice +
+    '\ntry { console.info("[观星问计] 01 已注入 ' + metadata.version + '"); } catch {}\ntry {' },
+  footer: { js: '} catch { try { console.error("[观星问计] E01 初始化失败"); } catch {} }' },
   minifyWhitespace: true,
   minifySyntax: true,
   legalComments: "inline",

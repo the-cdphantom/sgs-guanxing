@@ -2,11 +2,84 @@ import { installWorker } from "./worker-harness.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import { JSDOM } from "jsdom";
+import { JSDOM, VirtualConsole } from "jsdom";
 import { IDBFactory } from "fake-indexeddb";
 import { zipSync, strToU8 } from "fflate";
 import { Store, unpack } from "../src/storage.mjs";
 import { buildReport } from "../src/core.mjs";
+import { base64Bytes } from "../src/base64.mjs";
+
+test("Base64 字节与 Node 对照一致，支持无填充，拒绝非法字符和长度", () => {
+  for (const size of [0, 1, 2, 3, 255, 256, 257, 65537]) {
+    const bytes = Buffer.from(Array.from({ length: size }, (_, i) => i & 255));
+    const text = bytes.toString("base64");
+    for (const encoding of [text, text.replace(/=+$/, "")])
+      assert.deepEqual(Buffer.from(base64Bytes(encoding)), bytes);
+  }
+  for (const invalid of ["A", "a===", "A=AA", "AAA#", "AA=", "AAAA="])
+    assert.throws(() => base64Bytes(invalid));
+});
+
+test("4399 官服路径与受限窗口代理：无 atob、fromBase64 或 readyState 仍挂载一次", async t => {
+  const code = await fs.readFile(new URL("../dist/yjcm-stargazer.user.js", import.meta.url), "utf8");
+  const { window: w } = new JSDOM("<!doctype html><body></body>", {
+    url: "https://web.sanguosha.com/10/pc/4399_index.php?hidden=value",
+    runScripts: "outside-only",
+  });
+  t.after(() => w.close());
+  await new Promise(resolve => setImmediate(resolve));
+  const logs = [];
+  w.console.info = w.console.error = msg => logs.push(msg);
+  Object.defineProperty(w, "indexedDB", { value: new IDBFactory() });
+  const denied = () => { throw new TypeError("Illegal invocation"); };
+  Object.defineProperty(w.document, "readyState", { configurable: true, get: denied });
+  w.Uint8Array.fromBase64 = undefined;
+  w.atob = denied;
+  w.wrapper = new Proxy(w, { get(target, key) {
+    if (["location", "addEventListener", "removeEventListener"].includes(key)) denied();
+    return target[key];
+  } });
+  w.eval("(function(window){"+code+"\n})(wrapper)");
+  w.eval(code);
+  assert.equal(w.document.querySelectorAll("#yjcm-stargazer-root").length, 1);
+  const ui = w.document.querySelector("#yjcm-stargazer-root").shadowRoot;
+  ui.querySelector(".launch").click();
+  assert.equal(ui.querySelector(".panel").hidden, false);
+  assert.equal(logs.filter(x => x.includes("03 入口已挂载")).length, 1);
+  assert.doesNotMatch(logs.join(" "), /hidden|value|E0[1-3]/);
+  delete w.document.readyState;
+  w.dispatchEvent(new w.PageTransitionEvent("pagehide"));
+});
+
+test("打包头覆盖 /10/ /x/ /10th/ 入口，且在 /x/pc/index.php?lf=0 正常挂载并打开面板", async t => {
+  const code = await fs.readFile(new URL("../dist/yjcm-stargazer.user.js", import.meta.url), "utf8");
+  const meta = await fs.readFile(new URL("../dist/yjcm-stargazer.meta.js", import.meta.url), "utf8");
+  for (const rule of [
+    "// @match        *://*.sanguosha.com/10/*",
+    "// @match        *://*.sanguosha.com/x/*",
+    "// @match        *://*.sanguosha.com/10th/*",
+  ]) {
+    assert.ok(meta.includes(rule), `缺少元数据匹配规则: ${rule}`);
+    assert.ok(code.startsWith(meta), "安装包头与 .meta.js 不一致");
+  }
+  const { window: w } = new JSDOM("<!doctype html><body></body>", {
+    url: "https://web.sanguosha.com/x/pc/index.php?lf=0",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  t.after(() => w.close());
+  const logs = [];
+  w.console.info = w.console.error = msg => logs.push(msg);
+  Object.defineProperty(w, "indexedDB", { value: new IDBFactory() });
+  w.eval(code);
+  assert.equal(w.document.querySelectorAll("#yjcm-stargazer-root").length, 1);
+  const ui = w.document.querySelector("#yjcm-stargazer-root").shadowRoot;
+  ui.querySelector(".launch").click();
+  assert.equal(ui.querySelector(".panel").hidden, false);
+  assert.ok(logs.some(x => x.includes("03 入口已挂载")));
+  assert.doesNotMatch(logs.join(" "), /lf=0|E0[1-3]/);
+  w.dispatchEvent(new w.PageTransitionEvent("pagehide"));
+});
 test("快照、报告原子存储；历史最多四份；重复检测保留最近变化", async () => {
   const store = new Store(new IDBFactory());
   let state;
@@ -33,6 +106,7 @@ test("快照、报告原子存储；历史最多四份；重复检测保留最�
 });
 test("独立打包插件在无宿主页面完成检测、搜索、配色和失败保护", async () => {
   const dom = new JSDOM("<!doctype html><body></body>", {
+    virtualConsole: new VirtualConsole().on("jsdomError", err => { throw err; }),
     url: "https://web.sanguosha.com/10/pc/index.html",
     runScripts: "outside-only",
     pretendToBeVisual: true,
@@ -170,8 +244,10 @@ test("独立打包插件在无宿主页面完成检测、搜索、配色和失�
     search.dispatchEvent(new w.Event("input"));
     assert.ok(ui.querySelector(".content table"));
     const scope = ui.querySelector(".tab");
+    ui.querySelector('.category-tabs [data-category]:not([data-category=""])').click();
     scope.value = "upcoming";
     scope.dispatchEvent(new w.Event("change"));
+    assert.equal(ui.querySelector(".kind").value, "");
     assert.equal(ui.querySelector(".content table"), null);
     scope.value = "official";
     scope.dispatchEvent(new w.Event("change"));
@@ -223,6 +299,20 @@ test("独立打包插件在无宿主页面完成检测、搜索、配色和失�
     assert.ok(ui.querySelector(".summary").textContent.includes("配置文件"));
     ui.querySelector('[data-act="close"]').click();
     assert.equal(ui.querySelector(".panel").hidden, true);
+    const beforeMidnight = fetches;
+    const nextDay = Date.parse("2026-10-10T16:00:01Z");
+    workers.dispose();
+    const later = installWorker(w, { now: nextDay });
+    try {
+      ui.querySelector(".launch").click();
+      await until(() => later.created > 0 && later.active === 0 && !ui.querySelector('[data-act="scan"]').disabled);
+      assert.match(ui.querySelector(".period-line").textContent, /未对照官网公告/);
+      assert.doesNotMatch(ui.querySelector(".content").textContent, /测试活动/);
+      assert.equal(fetches, beforeMidnight);
+      ui.querySelector('[data-act="close"]').click();
+    } finally {
+      later.dispose();
+    }
     w.dispatchEvent(new w.PageTransitionEvent("pagehide", { persisted: true }));
     assert.equal(w.document.querySelector("#yjcm-stargazer-root"), null);
     assert.equal(workers.active, 0);
@@ -235,10 +325,40 @@ test("独立打包插件在无宿主页面完成检测、搜索、配色和失�
   }
 });
 
-test("外壳已有游戏 iframe 时跳过挂载，移除后恢复唯一入口", async () => {
+test("启动失败清理占位，允许再次注入，日志不含网址、错误详情或游戏参数", async () => {
+  const bundle = await fs.readFile(new URL("../dist/yjcm-stargazer.user.js", import.meta.url), "utf8");
+  const dom = new JSDOM("<!doctype html><body></body>", {
+    url: "https://web.sanguosha.com/10/pc/index.php?fixture=secret#hidden",
+    runScripts: "outside-only", pretendToBeVisual: true,
+  });
+  const w = dom.window, logs = [];
+  w.console.info = w.console.error = line => logs.push(line);
+  Object.defineProperty(w, "indexedDB", { value: new IDBFactory() });
+  const original = w.Element.prototype.attachShadow;
+  try {
+    w.Element.prototype.attachShadow = () => { throw new Error("private details"); };
+    w.eval(bundle);
+    w.document.dispatchEvent(new w.Event("DOMContentLoaded"));
+    assert.equal(w.document.documentElement.hasAttribute("data-yjcm-stargazer-active"), false);
+    assert.equal(w.document.getElementById("yjcm-stargazer-root"), null);
+    assert.match(logs.join(" "), /E02/);
+    w.Element.prototype.attachShadow = original;
+    w.eval(bundle);
+    w.document.dispatchEvent(new w.Event("DOMContentLoaded"));
+    assert.equal(w.document.querySelectorAll("#yjcm-stargazer-root").length, 1);
+    assert.match(logs.join(" "), /03 入口已挂载/);
+    assert.doesNotMatch(logs.join(" "), /secret|fixture|hidden|private|sanguosha|index\.php/);
+    w.dispatchEvent(new w.PageTransitionEvent("pagehide"));
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("游戏 iframe 未载入时保留可点击入口，移除后仍只有一个入口", async () => {
   const html =
     '<iframe src="https://web.sanguosha.com/10/pc/index.php"></iframe><div id="legacy-view"></div>';
   const dom = new JSDOM(html, {
+    virtualConsole: new VirtualConsole().on("jsdomError", err => { throw err; }),
     url: "https://web.sanguosha.com/10/pc/index.html",
     runScripts: "outside-only",
   });
@@ -252,7 +372,9 @@ test("外壳已有游戏 iframe 时跳过挂载，移除后恢复唯一入口", 
       ),
     );
     w.document.dispatchEvent(new w.Event("DOMContentLoaded"));
-    assert.equal(w.document.querySelector("#yjcm-stargazer-root"), null);
+    const shadow = w.document.querySelector("#yjcm-stargazer-root").shadowRoot;
+    shadow.querySelector(".launch").click();
+    assert.equal(shadow.querySelector(".panel").hidden, false);
     w.document.querySelector("iframe").remove();
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(w.document.querySelectorAll("#yjcm-stargazer-root").length, 1);
@@ -264,12 +386,45 @@ test("外壳已有游戏 iframe 时跳过挂载，移除后恢复唯一入口", 
   }
 });
 
+test("同源内页挂载失败时外页恢复入口，不循环注入", async () => {
+  const source = await fs.readFile(new URL("../dist/yjcm-stargazer.user.js", import.meta.url), "utf8");
+  const dom = new JSDOM('<iframe src="/10/pc/index.php"></iframe>', {
+    url: "https://web.sanguosha.com/10/pc/index.html", runScripts: "outside-only",
+    virtualConsole: new VirtualConsole().on("jsdomError", err => { throw err; }),
+  });
+  const w = dom.window;
+  const child = w.document.querySelector("iframe").contentWindow;
+  for (const win of [w, child])
+    Object.defineProperty(win, "indexedDB", { value: new IDBFactory() });
+  try {
+    child.document.open();
+    child.document.write("<!doctype html><body></body>");
+    child.document.close();
+    await new Promise(resolve => setImmediate(resolve));
+    const attach = w.Element.prototype.attachShadow;
+    let calls = 0;
+    w.Element.prototype.attachShadow = function (options) {
+      if (++calls === 1) throw new Error("child mount failed");
+      return attach.call(this, options);
+    };
+    w.eval(source);
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(child.document.documentElement.getAttribute("data-yjcm-stargazer-active"), "failed");
+    assert.equal(w.document.querySelectorAll("#yjcm-stargazer-root").length, 1);
+    assert.equal(calls, 2);
+    w.dispatchEvent(new w.PageTransitionEvent("pagehide"));
+  } finally {
+    dom.window.close();
+  }
+});
+
 test("同源游戏框把控件挂到外层，2v2 仍从游戏框读取，卸载后恢复唯一入口", async () => {
   const source = await fs.readFile(
     new URL("../dist/yjcm-stargazer.user.js", import.meta.url),
     "utf8",
   );
   const dom = new JSDOM('<iframe src="/10/pc/index.php"></iframe>', {
+    virtualConsole: new VirtualConsole().on("jsdomError", err => { throw err; }),
     url: "https://web.sanguosha.com/10/pc/index.html",
     runScripts: "outside-only",
     pretendToBeVisual: true,

@@ -19,7 +19,6 @@ export function sectionCategory(section) {
 }
 
 export function announcementEntries(period, now) {
-  if (!period.verified) return [];
   const result = [];
   for (const article of [period.current, period.next].filter(Boolean)) {
     for (const section of article.sections || []) {
@@ -28,8 +27,9 @@ export function announcementEntries(period, now) {
         section.end == null ||
         section.end < section.start ||
         section.end < now ||
-        section.start < article.start ||
-        section.end > article.end + 86400000 ||
+        section.start > article.end ||
+        section.end < article.start ||
+        (article === period.next && section.start < article.start) ||
         section.end - section.start > 31 * 86400000
       )
         continue;
@@ -46,7 +46,7 @@ export function announcementEntries(period, now) {
         group: section.name,
         category,
         status:
-          section.start > period.current.end
+          article === period.next
             ? "下期公告条目"
             : section.start > now
               ? "本期内待开放"

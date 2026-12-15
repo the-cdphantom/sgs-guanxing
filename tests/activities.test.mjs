@@ -1,12 +1,13 @@
-import cachedOfficial from "../src/official-cache.json" with { type: "json" };
+import cachedOfficial from "./fixtures/october.mjs";
 const isolatedOfficial = {
   articles: cachedOfficial.articles.map((a) => ({ ...a, sections: [] })),
 };
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { buildReport, parseChinaTime } from "../src/core.mjs";
-import { parseAnnouncement, selectPeriod } from "../src/official.mjs";
+import { buildReport, parseChinaTime, reportMarkdown } from "../src/core.mjs";
+import { fetchOfficial, parseAnnouncement, selectPeriod, selectOfficialCache } from "../src/official.mjs";
+import { discoverConfig, diagnostics } from "../src/platform.mjs";
 import { checkOfficial } from "../src/events.mjs";
 import { installDrag } from "../src/drag.mjs";
 const now = Date.parse("2026-10-03T08:00:00Z");
@@ -23,6 +24,98 @@ const row = (id, start, end, name = "任务") => ({
   TaskStartTimeStr: start,
   TaskFinishEndTimeStr: end,
 });
+test("官网失联时按活动页签识别当期，跨期任务保留，未公告候选不冒充公告", () => {
+  const data = snapshot([
+    row(1, "2026-09-30", "2026-10-12", "跨两期"),
+    row(2, "2026-10-08", "2026-10-11", "当期稍后"),
+    row(3, "2026-10-11", "2026-10-15", "候选"),
+    row(4, "2026-10-18", "2026-10-20", "过远"),
+    row(5, "2026-10-01", "2026-10-31", "整月"),
+  ]);
+  const tab = { StartTimeStr: "2026-10-01", EndTimeStr: "2026-10-10 23:59:59" };
+  data.tables["HolidayActivityConfig.sgs"] = {
+    HolidayFirstTabConf: [tab, tab, { ...tab, EndTimeStr: "2026-10-04" }],
+  };
+  const expired = { articles: [{ start: 1, end: 2, sections: [] }] };
+  const r = buildReport(null, data, { official: expired, now });
+  assert.equal(r.period.current, null);
+  assert.equal(r.period.nextStart, parseChinaTime("2026-10-11"));
+  assert.deepEqual(r.ongoing.filter(e => e.table === "TaskConf").map(e => e.name), ["跨两期", "当期稍后"]);
+  assert.deepEqual(r.upcoming.map(e => e.name), ["候选"]);
+  assert.ok([...r.ongoing, ...r.upcoming].every(e => e.verification.status === "未核实"));
+  assert.match(reportMarkdown(r), /未对照官网公告/);
+  assert.ok(buildReport(null, data, { official: isolatedOfficial, now }).ongoing.some(e => e.name === "跨两期"));
+});
+
+test("无活动页签时仅将已开始的放入当期，最后一秒有效，七天外不作下期推断", () => {
+  const data = snapshot([
+    row(1, "2026-10-01", "2026-10-10 23:59:59", "当天结束"),
+    row(2, "2026-10-11", "2026-10-12", "明日"),
+    row(3, "2026-10-18", "2026-10-19", "远期"),
+  ]);
+  const midnight = parseChinaTime("2026-10-11");
+  const before = buildReport(null, data, { now: midnight - 1, official: null });
+  assert.deepEqual(before.ongoing.map(e => e.name), ["当天结束"]);
+  assert.deepEqual(before.upcoming.map(e => e.name), ["明日"]);
+  assert.equal(selectPeriod(isolatedOfficial, midnight - 1).verified, true);
+  assert.deepEqual(buildReport(null, data, { now: midnight, official: isolatedOfficial }).ongoing.map(e => e.name), ["明日"]);
+});
+
+test("列表先当期后下期，忽略过期、损坏、站外和重复链接，单篇失败不抹掉另一期", async () => {
+  const clock = parseChinaTime("2026-12-29");
+  const titles = ["12.28-12.31", "1月1日至1月7日", "12.28～12.31"];
+  const link = (id, date) => `<a href="/news/20261227_1_${id}.html?src=a"><b class="press-name">${date} 活动</b></a>`;
+  const list = '<div class="press-list">' +
+    [5,6,7,8].map(id => link(id, "12.1-12.5")).join("") +
+    link(0, titles[0]) + link(0, titles[0]) + link(1, titles[1]) + link(2, titles[2]) +
+    link(3, "12.31-12.32") + link(4, titles[1]).replace("/news", "https://example.org/news") + "</div>";
+  const parse = h => new JSDOM(h).window.document;
+  const read = async (fail, cache) => {
+    const hits = [];
+    const o = await fetchOfficial(parse, async url => {
+      if (url.endsWith("/activity")) return list;
+      const id = Number(url.match(/_(\d+)\.html$/)[1]);
+      hits.push(id);
+      if (id === fail) throw new Error("blocked");
+      if (id === 2) return "<html>unavailable</html>";
+      return `<div class="press-title"><p>${titles[id]} 活动</p></div><div class="press-content"><p>一、活动</p></div>`;
+    }, clock, cache);
+    assert.deepEqual(hits.sort(), [0, 1, 2]);
+    assert.equal(o.partial, true);
+    return o;
+  };
+  const both = await read();
+  assert.equal(selectPeriod(both, clock).next.endRaw, "2027-01-07 23:59:59");
+  const future = await read(0);
+  const p = selectPeriod(future, clock);
+  assert.equal(p.current, null);
+  assert.equal(p.next.startRaw, "2027-01-01 00:00:00");
+  assert.equal(selectPeriod(await read(1), clock).next, null);
+  assert.equal((await read(1, both)).articles.length, 2);
+  assert.equal(selectOfficialCache(both, { ...future, fetchedAt: "2030-01-01" }, clock).articles.length, 2);
+});
+
+test("官网分区时间兼容斜杠和中文日期，不把独立开放时间拉长至整期", () => {
+  const dom = new JSDOM('<div class="press-title">12.15–12.18 活动</div><div class="press-content"><h2>一、充值活动</h2><p>活动时间：2026年12月15日 9:00 至 2026/12/16 23:59:59</p><p>累计充值300元宝，可获得奖励：元宝*1。</p></div>');
+  const a = parseAnnouncement(dom.window.document, "https://x.sanguosha.com/news/20261214_1_1.html");
+  assert.equal(a.sections[0].startRaw, "2026-12-15 09:00:00");
+  assert.equal(a.sections[0].endRaw, "2026-12-16 23:59:59");
+  dom.window.close();
+});
+
+test("渠道页沙箱屏蔽性能计时和静态地址时仍按所在目录读取配置", () => {
+  for (const path of ["10", "x", "10th"]) {
+    const page = {
+      location: { href: `https://web.sanguosha.com/${path}/pc/index.php?lf=0` },
+      get performance() { throw new Error("denied"); },
+      get configCustomUrl() { throw new Error("denied"); },
+      get staticRoot() { throw new Error("denied"); },
+    };
+    assert.equal(discoverConfig(page).url, `https://web.sanguosha.com/${path}/pc/res/config/Config.sgs`);
+    assert.equal(diagnostics(page).via, "official-entry");
+  }
+});
+
 test("当期内未开始任务归当期；过期、长期、缺失结束、跨月和下下期排除", () => {
   const r = buildReport(
     null,

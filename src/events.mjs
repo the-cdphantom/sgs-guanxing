@@ -8,7 +8,7 @@ const normal = (s) =>
 const textRewards = (refs) =>
   refs.map((r) => r.name + (r.num == null ? "" : ` × ${r.num}`)).join("、");
 export function checkOfficial(entry, article) {
-  if (!article) return { status: "未核实", detail: "尚无对应期官网公告" };
+  if (!Array.isArray(article?.sections)) return { status: "未核实", detail: "尚无对应期官网公告" };
   const names = activityIdentity(entry);
   const daily = names.name === "每日消费";
   let condition = normal(entry.condition)

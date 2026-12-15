@@ -530,7 +530,9 @@ export function buildReport(
 ) {
   const diff = diffSnapshots(previous, current),
     maps = lookups(current.tables);
-  const period = selectPeriod(official, now);
+  // Config and bulletin timestamps are inclusive to the last whole second.
+  now = Math.floor(now / 1000) * 1000;
+  const period = selectPeriod(official, now, current.tables["HolidayActivityConfig.sgs"]);
   const conditions = new Map(
     (current.tables["TaskConfig.sgs"]?.TaskConditionConf || []).map((r) => [
       String(r.ConditionID),
@@ -545,21 +547,15 @@ export function buildReport(
       const range = timeRange(row);
       if (
         range.start === null ||
-        (range.end !== null && range.end < range.start)
-      )
-        continue;
-      if (
-        !period.verified ||
-        range.start > limit ||
         range.end === null ||
+        range.end < range.start ||
+        range.start > limit ||
         range.end < now ||
-        range.start < period.current.start ||
-        range.end - range.start > 31 * 86400000
-      )
-        continue;
-      if (
-        range.start <= period.current.end &&
-        range.end > period.current.end + 86400000
+        range.end - range.start > 31 * 86400000 ||
+        // Exclude month-long schedules without dropping short overlapping events.
+        (range.end - range.start >= 27 * 86400000 &&
+          new Date(range.start + 28800000).getUTCDate() === 1 &&
+          new Date(range.end + 28800000 + 86400000).getUTCDate() <= 2)
       )
         continue;
       if (
@@ -568,8 +564,6 @@ export function buildReport(
         )
       )
         continue;
-      // Without an end date, old records cannot be confidently called ongoing.
-      if (range.start <= now && range.end === null) continue;
       if (
         !/activ|task|pray|draw|shop|exchange|recruit|invitation|recommend|limitfree|holiday|gift|adpush/i.test(
           t.file + "/" + t.table,
@@ -626,7 +620,7 @@ export function buildReport(
                 ? "皮肤返场"
                 : category(t.file, row, group + " " + name),
         status:
-          range.start > period.current.end
+          range.start > period.currentEnd
             ? "下期预置待核实"
             : range.start > now
               ? "本期内待开放"
@@ -701,11 +695,12 @@ export function buildReport(
   for (const entry of entries)
     entry.verification = checkOfficial(
       entry,
-      entry.start > period.current.end ? period.next : period.current,
+      entry.start <= period.currentEnd ? period.current :
+        entry.start >= period.next?.start ? period.next : null,
     );
   entries.push(...announcementEntries(period, now));
-  const ongoing = entries.filter((e) => e.start <= period.current.end),
-    upcoming = entries.filter((e) => e.start > period.current.end);
+  const ongoing = entries.filter((e) => e.start <= period.currentEnd),
+    upcoming = entries.filter((e) => e.start > period.currentEnd);
   const upcomingGroups = groupEvents(upcoming);
   return {
     schema: SCHEMA,
@@ -760,6 +755,9 @@ export function reportMarkdown(r) {
     out.push(
       `当期：${r.period.current.startRaw} — ${r.period.current.endRaw}`,
       `官网：${r.period.current.url}`,
+    );
+  if (r.period)
+    out.push(
       `下期检索：${chinaTime(r.period.nextStart)} — ${chinaTime(r.period.nextEnd)}`,
       r.period.message,
       r.officialWarning || "",

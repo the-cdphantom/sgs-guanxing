@@ -151,7 +151,10 @@ test("真实构建内联的组阵 Worker 第一次查询才解压，后续复用
     "utf8",
   );
   const tree = parse(source, { ecmaVersion: "latest" });
-  const statements = tree.body[0].expression.callee.body.body;
+  // The startup error boundary wraps the main IIFE in a try block.
+  const statements = tree.body
+    .flatMap(node => node.type === "TryStatement" ? node.block.body : [node])
+    .flatMap(node => node.expression?.callee?.body?.body ?? []);
   const embedded = statements
     .flatMap((node) => node.declarations || [])
     .map(({ init }) => init?.value)

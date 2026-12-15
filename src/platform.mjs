@@ -1,6 +1,7 @@
 import metadata from "../package.json" with { type: "json" };
+import { optional } from "./browser-access.mjs";
 
-const gamePage = /^\/10\/pc(?:\/(?:index\.(?:php|html))?)?$/i;
+const gamePage = /^\/(10|x|10th)\/pc(?:\/(?:(?:[a-z0-9]+_)?index\.(?:php|html))?)?$/i;
 const configPath = /\/res\/config\/Config\.sgs$/i;
 
 function publicURL(value, base) {
@@ -22,7 +23,10 @@ function publicURL(value, base) {
 export function isGamePage(value) {
   const url = publicURL(value);
   return (
-    !!url && url.hostname === "web.sanguosha.com" && gamePage.test(url.pathname)
+    !!url &&
+    (url.hostname === "sanguosha.com" ||
+      url.hostname.endsWith(".sanguosha.com")) &&
+    gamePage.test(url.pathname)
   );
 }
 
@@ -49,13 +53,13 @@ export function trustedAnnouncement(value) {
 
 export function discoverConfig(page) {
   const base = page.location?.href;
-  const resources = page.performance?.getEntriesByType?.("resource") || [];
+  const resources = optional(() => page.performance.getEntriesByType("resource")) || [];
   for (const entry of [...resources].reverse()) {
     const url = trustedConfig(entry.name, base);
     if (url) return { url, via: "resource" };
   }
 
-  const roots = [page.configCustomUrl, page.staticRoot];
+  const roots = [optional(() => page.configCustomUrl), optional(() => page.staticRoot)];
   for (const root of roots) {
     if (typeof root !== "string" || !root.trim()) continue;
     const direct = trustedConfig(root, base);
@@ -70,7 +74,8 @@ export function discoverConfig(page) {
   // The known official entry can also be loaded by WeGame without timing data.
   if (roots.every((root) => !root) && isGamePage(base)) {
     const url = new URL(base);
-    url.pathname = "/10/pc/res/config/Config.sgs";
+    const prefix = gamePage.exec(url.pathname)[1].toLowerCase();
+    url.pathname = `/${prefix}/pc/res/config/Config.sgs`;
     return { url: url.origin + url.pathname, via: "official-entry" };
   }
   throw new Error(
@@ -94,7 +99,7 @@ export function diagnostics(page) {
   } catch (failure) {
     error = failure.message;
   }
-  const resources = page.performance?.getEntriesByType?.("resource") || [];
+  const resources = optional(() => page.performance.getEntriesByType("resource")) || [];
   return {
     schema: 1,
     version: metadata.version,

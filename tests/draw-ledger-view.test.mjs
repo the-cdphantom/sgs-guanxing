@@ -149,6 +149,30 @@ const containerFor = (dom) => {
   return node;
 };
 
+test("存储拒绝访问时状态通知不会反复读取账本，记录变化仍能刷新", async () => {
+  const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
+  const ledger = fakeLedger();
+  let reads = 0;
+  ledger.listPools = async () => {
+    if (++reads === 1) ledger.setState({ error: "存储受限" });
+    throw new DOMException("存储受限", "SecurityError");
+  };
+  const view = createDrawLedgerView({ document: dom.window.document, ledger });
+  try {
+    view.show(containerFor(dom));
+    await wait();
+    ledger.setState({ capture: "listening" });
+    await wait();
+    assert.equal(reads, 1);
+    ledger.setState({ revision: 2 });
+    await wait();
+    assert.equal(reads, 2);
+  } finally {
+    view.destroy();
+    dom.window.close();
+  }
+});
+
 test("抽卡记录按期分组、显示总抽数、关键出货和十连区间", async () => {
   const dom = new JSDOM("<!doctype html><body></body>", {
     runScripts: "outside-only",

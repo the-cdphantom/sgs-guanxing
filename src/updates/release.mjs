@@ -1,3 +1,5 @@
+import { base64Bytes } from "../base64.mjs";
+
 export const RELEASE_LIMIT = 16 * 1024;
 export const PRODUCT = "yjcm-stargazer";
 const versionPattern = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
@@ -74,7 +76,7 @@ export function validRelease(value) {
 function decodeBase64(value) {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value))
     throw new Error("签名编码无效");
-  return Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), (char) => char.charCodeAt(0));
+  return base64Bytes(value.replaceAll("-", "+").replaceAll("_", "/"));
 }
 
 export async function verifyRelease(text, keys, subtle) {

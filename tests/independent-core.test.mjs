@@ -40,9 +40,28 @@ test("WeGame 官方入口回退、观测与显式资源优先、非法页面和�
     /尚未识别/,
   );
   assert.equal(isGamePage("https://web.sanguosha.com/10/pc/?foo=1"), true);
+  assert.equal(isGamePage("https://web.sanguosha.com/x/pc/index.php?lf=0"), true);
+  assert.equal(isGamePage("https://web.sanguosha.com/x/pc/4399_index.php"), true);
+  assert.equal(isGamePage("https://web.sanguosha.com/10th/pc/index.php"), true);
+  assert.equal(isGamePage("https://game.sanguosha.com/x/pc/"), true);
+  assert.equal(isGamePage("https://web.sanguosha.com:443/10/pc/4399_index.php?lf=1#play"), true);
+  assert.equal(isGamePage("https://x.sanguosha.com/news/20261203_8893_5511.html"), false);
+  assert.equal(isGamePage("https://web.sanguosha.com/x/news/index.html"), false);
+  assert.equal(isGamePage("https://evil-sanguosha.com/x/pc/index.php"), false);
+  assert.equal(isGamePage("https://web.sanguosha.com/10/pc/4399_index.php/other"), false);
+  assert.equal(isGamePage("https://web.sanguosha.com.evil.invalid/10/pc/4399_index.php"), false);
+  assert.equal(isGamePage("https://web.sanguosha.com:8443/10/pc/4399_index.php"), false);
   assert.equal(isGamePage("https://web.sanguosha.com:8443/10/pc/"), false);
   assert.equal(isGamePage("https://web.sanguosha.com/10/pc/pay.html"), false);
   assert.equal(isGamePage("https://game.4399iw2.com/yxxsgs/"), false);
+  assert.deepEqual(
+    discoverConfig(page("https://web.sanguosha.com/x/pc/index.php?lf=0")),
+    { url: "https://web.sanguosha.com/x/pc/res/config/Config.sgs", via: "official-entry" },
+  );
+  assert.deepEqual(
+    discoverConfig(page("https://web.sanguosha.com/10th/pc/index.html")),
+    { url: "https://web.sanguosha.com/10th/pc/res/config/Config.sgs", via: "official-entry" },
+  );
   assert.doesNotMatch(JSON.stringify(diagnostics(page(href))), /token|private/);
   assert.equal(
     trustedConfig("https://web.sanguosha.com/res/config/Other.sgs"),

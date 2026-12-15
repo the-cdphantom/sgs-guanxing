@@ -9,6 +9,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { zipSync, strToU8 } from "fflate";
 import { gunzipSync } from "node:zlib";
 import manifest from "../assets/2v2/manifest.json" with { type: "json" };
+import updates from "../release-channels.json" with { type: "json" };
+import bulletins from "../src/official-cache.json" with { type: "json" };
+
+// Public signed manifest from an older version, served locally through CDP.
+const updateFixture = await readFile(new URL("./fixtures/release-0.1.2.json", import.meta.url), "base64");
 
 const sampleGeneralId = Number(Object.keys(manifest.idToNameIndex)[0]);
 const lineupRows = JSON.parse(
@@ -45,8 +50,10 @@ const chrome = [
 ].find((path) => path && existsSync(path));
 assert.ok(chrome, "Set STARGAZER_CHROME to a Chromium executable");
 
-const gameURL = "https://web.sanguosha.com/10/pc/index.html";
 const gameFrameURL = "https://web.sanguosha.com/10/pc/index.php";
+const gameURL = gameFrameURL + "?source=fixture";
+const channelURL = "https://web.sanguosha.com/10/pc/4399_index.php?source=fixture";
+const noJit = process.env.STARGAZER_JITLESS === "1";
 const configURL = "https://web.sanguosha.com/10/pc/res/config/Config.sgs";
 const generals = Array.from({ length: 70 }, (_, index) => ({
   GeneralID: index + 1,
@@ -55,7 +62,16 @@ const generals = Array.from({ length: 70 }, (_, index) => ({
   InRuleType: [1],
   SellTimeStartStr: "2027-08-01 00:00:00",
 }));
+const clock = Date.now();
+const thisIssue = bulletins.articles.find(a => a.start <= clock && a.end >= clock);
+const previewStart = (thisIssue?.end ?? clock) + 3600000;
 const tables = {
+  "TaskConfig.sgs": {
+    TaskConf: [
+      { TaskID: 911, TaskName: "跨期测试任务", TaskStartTimeStr: new Date(clock - 5 * 86400000).toISOString(), TaskFinishEndTimeStr: new Date(previewStart + 86400000).toISOString() },
+      { TaskID: 912, TaskName: "预告测试任务", TaskStartTimeStr: new Date(previewStart).toISOString(), TaskFinishEndTimeStr: new Date(previewStart + 86400000).toISOString() },
+    ],
+  },
   "GameGeneralConfig.sgs": { GeneralConf: generals },
   "GeneralCards.sgs": { Character: [] },
   "Skills.sgs": { SpellDesc: [{ SpellId: 1, Name: "测试技能" }] },
@@ -109,6 +125,7 @@ const browser = spawn(
   chrome,
   [
     "--headless",
+    ...(noJit ? ["--js-flags=--jitless"] : []),
     "--disable-gpu",
     "--disable-software-rasterizer",
     "--disable-background-networking",
@@ -129,7 +146,7 @@ browser.stderr.setEncoding("utf8");
 browser.stderr.on("data", (chunk) => {
   stderr = (stderr + chunk).slice(-3500);
 });
-try {
+async function runBrowserChecks() {
   const port = await waitFor(async () => {
     if (browser.exitCode != null)
       throw new Error("Chromium exited " + browser.exitCode);
@@ -175,8 +192,19 @@ try {
     }
     if (message.method !== "Fetch.requestPaused") return;
     const { requestId, request } = message.params;
+    if (request.url === updates.channels[0].manifestUrl) {
+      void send("Fetch.fulfillRequest", {
+        requestId, responseCode: 200,
+        responseHeaders: [
+          { name: "Access-Control-Allow-Origin", value: "*" },
+          { name: "Content-Type", value: "application/json" },
+        ],
+        body: updateFixture,
+      }).catch(error => { interceptError = error; });
+      return;
+    }
     const url = new URL(request.url);
-    const isPage = request.url === gameURL || request.url === gameFrameURL;
+    const isPage = [gameURL, gameFrameURL, channelURL].includes(request.url);
     if (!isPage && url.origin + url.pathname !== configURL) {
       void send("Fetch.failRequest", {
         requestId,
@@ -190,6 +218,10 @@ try {
       requestId,
       responseCode: 200,
       responseHeaders: [
+        ...(isPage ? [{
+          name: "Content-Security-Policy",
+          value: "script-src 'unsafe-inline' 'self' 'unsafe-eval' blob:; worker-src 'self' blob:",
+        }] : []),
         {
           name: "Content-Type",
           value: isPage
@@ -199,7 +231,7 @@ try {
       ],
       body: isPage
         ? Buffer.from(
-            "<!doctype html><meta charset=utf-8><body></body>",
+            "<!doctype html><meta charset=utf-8><body><iframe hidden></iframe></body>",
           ).toString("base64")
         : archive,
     }).catch((error) => {
@@ -207,9 +239,10 @@ try {
     });
   });
 
-  async function evaluate(expression) {
+  async function evaluate(expression, contextId) {
     if (interceptError) throw interceptError;
     const result = await send("Runtime.evaluate", {
+      contextId,
       expression,
       returnByValue: true,
       awaitPromise: true,
@@ -335,6 +368,7 @@ try {
     return true;
   }
   await send("Page.enable");
+  console.log("Browser", (await send("Browser.getVersion")).userAgent);
   await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   await send("Page.navigate", { url: gameURL });
   await waitFor(
@@ -345,11 +379,29 @@ try {
       ),
     "fixture loaded",
   );
+  await evaluate(`window.startupLog = [];
+    for (const k of ['info','error']) {
+      const original = console[k];
+      console[k] = (...args) => {
+        if (String(args[0]).startsWith('[观星问计]')) startupLog.push(args[0]);
+        original.apply(console,args);
+      };
+    }`);
   await evaluate(bundle);
   await waitFor(
     () => evaluate("!!document.getElementById('yjcm-stargazer-root')"),
     "built userscript mounted",
   );
+  const steps = await evaluate("startupLog");
+  assert.deepEqual(steps.map(line => line.split(" ")[1]), ["01", "02", "03"]);
+  assert.doesNotMatch(steps.join(" "), /source|fixture|https?:|index\.php/);
+  console.log(JSON.stringify({ steps, noJit }));
+  if (noJit) {
+    assert.ok(await clickShadow("#yjcm-stargazer-root", ".launch"));
+    assert.ok(await evaluate("document.getElementById('yjcm-stargazer-root').shadowRoot.querySelector('.panel').offsetWidth"));
+    console.log("禁用 JIT 的入口及主面板点击通过");
+    return;
+  }
   await evaluate("(" + pageDriver.toString() + ")()");
   await evaluate("ui.click('.launch')");
   await waitFor(
@@ -419,6 +471,22 @@ try {
 
   await evaluate("ui.click('[data-act=scan]')");
   await waitFor(() => evaluate("ui.status().includes('检测完成')"), "scan");
+  for (const [scope, label] of [["ongoing", "跨期测试任务"], ["upcoming", "预告测试任务"]]) {
+    await evaluate("ui.navigate(" + JSON.stringify(scope) + ")");
+    const found = await evaluate(`(() => {
+      const root = document.querySelector("#yjcm-stargazer-root").shadowRoot;
+      const input = root.querySelector(".search");
+      input.value = "${label}";
+      input.dispatchEvent(new Event("input"));
+      const visible = root.querySelector(".content").textContent.includes("${label}");
+      input.value = "";
+      input.dispatchEvent(new Event("input"));
+      return visible &&
+        root.querySelector(".summary").textContent.includes("未对照官网公告");
+    })()`);
+    assert.ok(found, scope + " must show configured tasks with announcement requests blocked");
+  }
+  console.log("公告请求被拦截时，当期跨期任务和下期候选均可查看。");
 
   for (const [width, height] of [
     [1440, 720],
@@ -699,6 +767,158 @@ try {
     "390×720",
     "draws",
   );
+  const shareInitiallyHidden = await evaluate(`(() => {
+    const shadow = document.querySelector('#yjcm-stargazer-root').shadowRoot;
+    const overlay = shadow.querySelector('.draw-share-overlay');
+    return !overlay || getComputedStyle(overlay).display === 'none';
+  })()`);
+  check(shareInitiallyHidden, "未点击分享时弹窗遮罩已显示", "390×720", "draws-share");
+  await evaluate(`(() => {
+    const shadow = document.querySelector('#yjcm-stargazer-root').shadowRoot;
+    shadow.querySelector('[data-draw="share"]').click();
+  })()`);
+  await waitFor(
+    () =>
+      evaluate(`(() => {
+        const shadow = document.querySelector('#yjcm-stargazer-root').shadowRoot;
+        const overlay = shadow.querySelector('.draw-share-overlay');
+        return overlay && !overlay.hidden &&
+          shadow.querySelector('.draw-share-status')?.textContent.includes('预览已生成');
+      })()`),
+    "抽卡非欧分享弹窗",
+    15000,
+  );
+  const sharePanel = await evaluate(`(() => {
+    const shadow = document.querySelector('#yjcm-stargazer-root').shadowRoot;
+    const modal = shadow.querySelector('.draw-share-modal');
+    const rect = modal.getBoundingClientRect();
+    return {
+      text: modal.textContent,
+      theme: shadow.querySelector('[data-share-theme]').value,
+      pack: shadow.querySelector('[data-share-pack]').value,
+      packDisabled: shadow.querySelector('[data-share-pack]').disabled,
+      mode: shadow.querySelector('[data-share-mode="single"]').getAttribute('aria-pressed'),
+      nameMax: shadow.querySelector('[data-share-name]').getAttribute('maxlength'),
+      canvasBytes: shadow.querySelector('.draw-share-preview canvas').toDataURL('image/png').length,
+      inside: rect.left >= 0 && rect.right <= innerWidth + 1,
+      width: rect.width,
+    };
+  })()`);
+  console.log(JSON.stringify({ sharePanel: { theme: sharePanel.theme, mode: sharePanel.mode, canvasBytes: sharePanel.canvasBytes } }));
+  check(
+    sharePanel.theme === "light" &&
+      sharePanel.mode === "true" &&
+      sharePanel.packDisabled === false &&
+      sharePanel.nameMax === "16" &&
+      sharePanel.canvasBytes > 1000 &&
+      !/纯本机离线|不自动读取游戏账号/.test(sharePanel.text) &&
+      sharePanel.inside &&
+      sharePanel.width > 0,
+    "抽卡分享默认浅色 / 单池预览 / 窄屏布局异常",
+    "390×720",
+    "draws-share",
+  );
+  await evaluate(`(() => {
+    const shadow = document.querySelector('#yjcm-stargazer-root').shadowRoot;
+    const input = shadow.querySelector('[data-share-name]');
+    input.value = '测试玩家';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const pack = shadow.querySelector('[data-share-pack]');
+    pack.value = 'empire';
+    pack.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await delay(300);
+  const shareEmpire = await evaluate(`(() => {
+    const shadow = document.querySelector('#yjcm-stargazer-root').shadowRoot;
+    return {
+      pack: shadow.querySelector('[data-share-pack]').value,
+      text: shadow.querySelector('.draw-share-status').textContent,
+      canvasBytes: shadow.querySelector('.draw-share-preview canvas').toDataURL('image/png').length,
+    };
+  })()`);
+  check(
+    shareEmpire.pack === "empire" &&
+      shareEmpire.canvasBytes > 1000 &&
+      !/error/i.test(shareEmpire.text),
+    "玩梗称号或自定义署名生图失败",
+    "390×720",
+    "draws-share",
+  );
+  await evaluate(
+    "document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('[data-share-close]').click()",
+  );
+  await evaluate(
+    "document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('[data-draw=\"summary\"]').click()",
+  );
+  await waitFor(
+    () =>
+      evaluate(`(() => {
+        const shadow = document.querySelector('#yjcm-stargazer-root').shadowRoot;
+        const overlay = shadow.querySelector('.draw-share-overlay');
+        return overlay && !overlay.hidden &&
+          shadow.querySelector('[data-share-mode="period"]')?.getAttribute('aria-pressed') === 'true' &&
+          shadow.querySelector('[data-share-period]')?.options.length > 0;
+      })()`),
+    "本期活动抽卡总结弹窗",
+    15000,
+  );
+  const shareSummary = await evaluate(`(() => {
+    const shadow = document.querySelector('#yjcm-stargazer-root').shadowRoot;
+    return {
+      options: shadow.querySelector('[data-share-period]').options.length,
+      status: shadow.querySelector('.draw-share-status').textContent,
+      canvasBytes: shadow.querySelector('.draw-share-preview canvas').toDataURL('image/png').length,
+    };
+  })()`);
+  check(
+    shareSummary.options > 0 &&
+      shareSummary.canvasBytes > 1000 &&
+      !/error/i.test(shareSummary.status),
+    "本期抽卡总结未生成或周期为空",
+    "390×720",
+    "draws-summary",
+  );
+  await evaluate(
+    "document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('[data-share-close]').click()",
+  );
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 720,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await evaluate(
+    "document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('[data-draw=\"share\"]').click()",
+  );
+  await waitFor(
+    () =>
+      evaluate(
+        "(() => { const s=document.querySelector('#yjcm-stargazer-root').shadowRoot; const o=s.querySelector('.draw-share-overlay'); return o && !o.hidden && s.querySelector('.draw-share-status')?.textContent.includes('预览已生成'); })()",
+      ),
+    "1440 桌面抽卡分享弹窗",
+    15000,
+  );
+  const desktopShare = await evaluate(`(() => {
+    const shadow = document.querySelector('#yjcm-stargazer-root').shadowRoot;
+    const modal = shadow.querySelector('.draw-share-modal');
+    const rect = modal.getBoundingClientRect();
+    return { width: rect.width, inside: rect.left >= 0 && rect.right <= innerWidth + 1, canvas: shadow.querySelector('.draw-share-preview canvas').width };
+  })()`);
+  check(
+    desktopShare.inside && desktopShare.width >= 600 && desktopShare.canvas >= 1520,
+    "1440 桌面分享弹窗布局异常",
+    "1440×720",
+    "draws-share",
+  );
+  await evaluate(
+    "document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('[data-share-close]').click()",
+  );
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 720,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
   await evaluate("ui.navigate('audio')");
   await waitFor(
     () =>
@@ -847,6 +1067,10 @@ try {
     "390×720",
     "updates",
   );
+  await evaluate("ui.click('[data-update-check]')");
+  await waitFor(() => evaluate(`document.getElementById('yjcm-stargazer-root').shadowRoot
+    .querySelector('.update-status').textContent.includes('最新版')`), "signed update check");
+  console.log("更新：已通过内置公钥验证本地提供的旧版签名清单");
   for (const [id, host] of [["baidu","pan.baidu.com"],["quark","pan.quark.cn"],["github",null]]) {
     await evaluate(`(() => {
       const select = document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('[data-update-channel]');
@@ -1174,6 +1398,14 @@ try {
     "武将招募未显示平均每抽将符或按月标题",
     "390×720",
     "draws-general-recruit",
+  );
+  check(
+    (await evaluate(
+      "document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelectorAll('.draw-main [data-draw=\"share\"]').length",
+    )) === 0,
+    "不可分享池仍显示分享按钮",
+    "390×720",
+    "draws-share",
   );
   await evaluate("ui.navigate('ongoing')");
   // 2v2 浮窗：从打开的主面板手动打开。
@@ -2606,13 +2838,26 @@ try {
       evaluate(`(() => {
     const game = document.querySelector('#embedded-game').contentWindow;
     return game.location.href === ${JSON.stringify(gameFrameURL)} && game.document.readyState === 'complete' &&
-      !document.querySelector('#yjcm-stargazer-root');
+      game.document.documentElement.hasAttribute('data-yjcm-stargazer-active') &&
+      !!document.querySelector('#yjcm-stargazer-root');
   })()`),
-    "外层把入口让给游戏框",
+    "只向外层注入时也能启动游戏框服务",
   );
   await evaluate(`(() => {
     const game = document.querySelector('#embedded-game').contentWindow;
     game.document.body.innerHTML = '<main data-2v2-selection data-mode-id="8" data-phase="selecting" data-team-order="first" data-self-seat="1" data-teammate-seat="4" style="height:40px"></main>';
+    const host = document.querySelector('#yjcm-stargazer-root');
+    const ui = host.shadowRoot;
+    ui.querySelector('.launch').click();
+    ui.querySelector('[data-act=open-2v2]').click();
+  })()`);
+  await waitFor(() => evaluate(`document.querySelector('#yjcm-stargazer-2v2-root')?.shadowRoot
+    .querySelector('.selection').textContent.includes('己方 1 号位')`), "仅外层注入也能读取内层选将");
+  await evaluate(`(() => {
+    const game = document.querySelector('#embedded-game').contentWindow;
+    document.querySelector('#yjcm-stargazer-2v2-root').shadowRoot.querySelector('[data-act=close]').click();
+    const ui = document.querySelector('#yjcm-stargazer-root').shadowRoot;
+    if (!ui.querySelector('.panel').hidden) ui.querySelector('[data-act=close]').click();
     game.eval(${JSON.stringify(bundle)});
     const blocker = document.createElement('div');
     blocker.id = 'late-overlay';
@@ -2677,6 +2922,22 @@ try {
     await clickShadow("#yjcm-stargazer-2v2-root", '[data-act="close"]'),
     "手动窗可在模拟小抄上方点击关闭",
   );
+  // The frame owns the write transaction. Check persistence separately before
+  // discarding its document, then verify the new shell reads the saved value.
+  await waitFor(() => evaluate(`new Promise((resolve,reject) => {
+    const open = indexedDB.open("yjcm-stargazer-v1");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const read = db.transaction("state").objectStore("state").get("launcher-position");
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => {
+        const rect = document.querySelector("#yjcm-stargazer-root").shadowRoot.querySelector(".launch").getBoundingClientRect();
+        resolve(Math.abs(read.result?.x-rect.left)<1 && Math.abs(read.result?.y-rect.top)<1);
+      };
+      db.close();
+    };
+  })`), "拖动位置已写入数据库");
   await evaluate(`(() => {
     window.oldShellRoot = document.querySelector('#yjcm-stargazer-root');
     document.querySelector('#embedded-game').remove();
@@ -2768,7 +3029,121 @@ try {
       gameData: "read in iframe",
     }),
   );
+  await send("Emulation.clearDeviceMetricsOverride");
+  await send("Page.bringToFront");
+  async function enterFullscreen(target) {
+    await evaluate(`(() => {
+      const trigger = document.body.appendChild(document.createElement('button'));
+      trigger.style.cssText = 'position:fixed;inset:0;width:30px;height:30px;z-index:2147483647';
+      trigger.onclick = () => {
+        trigger.remove();
+        window.goFull = document.querySelector('${target}').requestFullscreen();
+      };
+    })()`);
+    for (const type of ["mousePressed", "mouseReleased"])
+      await send("Input.dispatchMouseEvent", { type, x: 12, y: 12, button: "left", clickCount: 1 });
+    assert.ok(await evaluate("window.goFull?.then(() => !!document.fullscreenElement)"));
+  }
+  await evaluate(`(() => {
+    const game = document.createElement("iframe");
+    game.src = ${JSON.stringify(gameFrameURL)};
+    game.style.border = "0";
+    document.body.append(game);
+  })()`);
+  await waitFor(() => evaluate("document.querySelector('iframe[src]').contentDocument.documentElement.hasAttribute('data-yjcm-stargazer-active')"), "second game frame");
+  await enterFullscreen("iframe[src]");
+  await waitFor(() => evaluate("!document.querySelector('#yjcm-stargazer-root') && !!document.fullscreenElement?.contentDocument.querySelector('#yjcm-stargazer-root:popover-open')"), "fullscreen iframe launcher");
+  const point = await evaluate(`(() => {
+    const frame = document.fullscreenElement;
+    const pos = frame.getBoundingClientRect();
+    const button = frame.contentDocument.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.launch').getBoundingClientRect();
+    return { x: pos.left + button.left + button.width/2, y: pos.top + button.top + button.height/2 };
+  })()`);
+  for (const type of ["mousePressed", "mouseReleased"])
+    await send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+  assert.ok(await evaluate("document.fullscreenElement.contentDocument.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.panel').offsetWidth"));
+  await evaluate("document.exitFullscreen()");
+  await waitFor(() => evaluate("!document.querySelector('iframe[src]').contentDocument.getElementById('yjcm-stargazer-root') && !!document.querySelector('body > #yjcm-stargazer-root:popover-open')"), "restore shell");
+  assert.ok(await clickShadow("#yjcm-stargazer-root", ".launch"));
+  console.log("同源游戏内页全屏期间和退出后可点击唯一入口");
+  await send("Page.navigate", { url: channelURL });
+  await waitFor(() => evaluate("document.readyState === 'complete' && location.href === " +
+    JSON.stringify(channelURL)), "isolated 4399 game page");
+  const { executionContextId } = await send("Page.createIsolatedWorld", {
+    frameId: (await send("Page.getFrameTree")).frameTree.frame.id,
+    worldName: "userscript-test",
+  });
+  await evaluate(`Uint8Array.fromBase64 = undefined;
+    window.atob = () => { throw new TypeError("Illegal invocation"); };
+    const wrapped = new Proxy(window,{get(t,k) {
+      if (k === "location" || k === "addEventListener") throw new TypeError("Illegal invocation");
+      return t[k];
+    }});`, executionContextId);
+  await evaluate("(function(window){" + bundle + "\n})(wrapped)", executionContextId);
+  await evaluate("(" + pageDriver.toString() + ")()");
+  await evaluate("ui.click('.launch')");
+  await waitFor(() => evaluate("ui.status().includes('立即检测')"), "isolated UI ready");
+  assert.ok(await evaluate("document.getElementById('yjcm-stargazer-root').shadowRoot.querySelector('.panel').offsetWidth"));
+  console.log("4399 渠道路径，独立脚本环境，无原生 Base64，受限窗口代理：主面板正常");
+  await evaluate("ui.click('[data-act=close]')");
+  await evaluate("document.body.append(document.createElement('canvas'))");
+  await enterFullscreen("canvas");
+  await waitFor(() => evaluate("document.fullscreenElement?.contains(document.getElementById('yjcm-stargazer-root'))"), "launcher in fullscreen subtree");
+  await evaluate("window.gameClicks=0; document.fullscreenElement.onclick=()=>gameClicks++");
+  assert.ok(await clickShadow("#yjcm-stargazer-root", ".launch"));
+  assert.equal(await evaluate("gameClicks"), 0);
+  assert.ok(await evaluate("document.getElementById('yjcm-stargazer-root').shadowRoot.querySelector('.panel').offsetWidth"));
+  await evaluate("ui.click('[data-act=close]'); document.exitFullscreen()");
+  await waitFor(() => evaluate("!document.fullscreenElement && !!document.querySelector('body > #yjcm-stargazer-root:popover-open')"), "leave fullscreen");
+  console.log("画布全屏后入口可点击、面板可打开，退出全屏后入口保留");
+  await evaluate("document.getElementById('yjcm-stargazer-root').hidePopover()");
+  await waitFor(() => evaluate(`!document.getElementById('yjcm-stargazer-root').hasAttribute('popover')`),
+    "页面意外关闭顶层后入口恢复");
+  assert.ok(await clickShadow("#yjcm-stargazer-root", ".launch"));
+  assert.ok(await evaluate("document.getElementById('yjcm-stargazer-root').shadowRoot.querySelector('.panel').offsetWidth"));
+  console.log("原生浮层关闭后仍有可点击入口");
+  // Restricted browser profile. Exercise the installed bundle, not the services in isolation.
+  await send("Page.reload", { ignoreCache: true });
+  await waitFor(() => evaluate("document.readyState === 'complete' && !window.ui"), "fresh game page");
+  await evaluate(`(() => {
+    window.faults = [];
+    addEventListener('error', e => faults.push(e.message));
+    addEventListener('unhandledrejection', e => faults.push(String(e.reason)));
+    function deny() { throw new DOMException('Denied by fixture', 'SecurityError'); }
+    for (const key of ['indexedDB','localStorage','BroadcastChannel','MutationObserver','unsafeWindow','matchMedia','DecompressionStream','WebAssembly'])
+      Object.defineProperty(window, key, {get: deny});
+    Object.defineProperty(navigator, 'locks', {get: deny});
+    Object.defineProperty(crypto, 'subtle', {get: deny});
+    const matches = Element.prototype.matches;
+    Element.prototype.matches = function(selector) {
+      if (selector === ':popover-open') deny();
+      return matches.call(this, selector);
+    };
+  })()`);
+  await evaluate(bundle);
+  await evaluate("(" + pageDriver.toString() + ")()");
+  await evaluate("ui.click('.launch')");
+  await waitFor(() => evaluate("ui.status().includes('存储受限')"), "storage warning");
+  assert.equal(await evaluate(`(() => {
+    const host = document.getElementById('yjcm-stargazer-root');
+    const ui = host.shadowRoot;
+    return !host.hasAttribute('popover') && ui.querySelector('.panel').offsetWidth > 0 &&
+      !!ui.querySelector('.update-manual a');
+  })()`), true);
+  await evaluate("ui.click('[data-act=scan]')");
+  await waitFor(() => evaluate("ui.status().includes('检测完成')"), "temporary scan");
+  await evaluate("ui.navigate('draws')");
+  await waitFor(() => evaluate(`document.querySelector('#yjcm-stargazer-root').shadowRoot
+    .querySelector('.content').textContent.includes('读取抽卡记录失败')`), "blocked ledger");
+  await evaluate("ui.navigate('ongoing'); window.Worker = class {constructor(){throw new DOMException('Worker blocked','SecurityError')}}; ui.click('[data-act=scan]')");
+  await waitFor(() => evaluate("ui.status().includes('后台处理失败')"), "blocked Worker");
+  await evaluate("ui.click('[data-act=close]'); ui.click('.launch')");
+  assert.deepEqual(await evaluate("window.faults"), []);
+  console.log("受限环境：入口、临时检测、手动更新提示、抽卡存储报错与 Worker 拒绝降级通过");
   assert.equal(failures.length, 0, failures.join("\n"));
+}
+try {
+  await runBrowserChecks();
 } catch (error) {
   if (stderr && browser.exitCode != null) console.error(stderr);
   throw error;

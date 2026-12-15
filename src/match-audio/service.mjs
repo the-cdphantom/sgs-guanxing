@@ -1,5 +1,7 @@
 import { observeMatchAudio } from "./match.mjs";
 import { createMatchAudioStore } from "./store.mjs";
+import { database } from "../browser-access.mjs";
+import { base64Bytes } from "../base64.mjs";
 
 export const MATCH_AUDIO_SLOTS = ["friendly", "enemy", "loop"];
 export const MATCH_AUDIO_MAX_BYTES = 64 * 1024 * 1024;
@@ -47,7 +49,7 @@ export function createMatchAudio({
   page = win,
   interactionDocument = win.document,
   defaults,
-  store = createMatchAudioStore(win.indexedDB),
+  store = createMatchAudioStore(database(win)),
   observe = observeMatchAudio,
   makeAudio = () => win.document.createElement("audio"),
 }) {
@@ -201,10 +203,7 @@ export function createMatchAudio({
     if (decodedDefaults.has(preset)) return decodedDefaults.get(preset);
     const asset = defaults[presets[preset].asset];
     if (!asset) throw new Error("此版本未附带这段音效，可选择本地音频");
-    const binary = win.atob(typeof asset === "string" ? asset : asset.base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index++)
-      bytes[index] = binary.charCodeAt(index);
+    const bytes = base64Bytes(typeof asset === "string" ? asset : asset.base64);
     const blob = new win.Blob([bytes], {
       type: typeof asset === "string" ? "audio/mpeg" : asset.type,
     });

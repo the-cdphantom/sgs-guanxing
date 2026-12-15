@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { JSDOM } from "jsdom";
-import official from "../src/official-cache.json" with { type: "json" };
+import official from "./fixtures/october.mjs";
 import { announcementEntries, sectionCategory } from "../src/catalog.mjs";
 import { selectPeriod, parseAnnouncement } from "../src/official.mjs";
 import { buildReport, reportMarkdown } from "../src/core.mjs";
@@ -105,6 +105,10 @@ test("没有有效公告不编造商品，已过期记录不出现在当期，�
     end: now - 1,
   });
   const period = selectPeriod({ articles: [current, next] }, now);
+  const onlyNext = selectPeriod({ articles: [next] }, now);
+  assert.equal(onlyNext.current, null);
+  assert.equal(onlyNext.nextStart, next.start);
+  assert.deepEqual(announcementEntries(onlyNext, now).map(e => e.name), ["下期测试商品"]);
   const entries = announcementEntries(period, now);
   assert.ok(!entries.some((r) => r.group === "过期商品"));
   assert.equal(entries.filter((r) => r.start > period.current.end).length, 1);

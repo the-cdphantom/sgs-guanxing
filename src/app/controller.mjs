@@ -1,10 +1,11 @@
 import { fetchArchive } from "../archive.mjs";
-import { chinaTime, sourceKey } from "../core.mjs";
+import { sourceKey } from "../core.mjs";
 import { fetchOfficial, selectOfficialCache } from "../official.mjs";
 import officialCache from "../official-cache.json" with { type: "json" };
 import { diagnostics, discoverURL, trustedConfig } from "../platform.mjs";
 import { createScanSchedule, DEFAULT_SETTINGS } from "../scan-schedule.mjs";
 import { Store } from "../storage.mjs";
+import { optional, database } from "../browser-access.mjs";
 import { configFetcher, fetchAnnouncementText } from "../transport.mjs";
 import { runCompute, workerState } from "../worker-client.mjs";
 
@@ -12,15 +13,15 @@ export function createApp({
   win,
   page = win,
   gm,
-  store = new Store(win.indexedDB),
+  store = new Store(database(win)),
 }) {
   const lifecycle = new AbortController();
   const signal = lifecycle.signal;
   const subscribers = new Set();
   const transport = {
-    fetcher: win.fetch?.bind(win),
+    fetcher: optional(() => win.fetch?.bind(win)),
     gm,
-    origin: win.location.origin,
+    origin: optional(() => win.location.origin) ?? new URL(win.document.URL).origin,
   };
   let view = {
     settings: { ...DEFAULT_SETTINGS },
@@ -32,6 +33,7 @@ export function createApp({
     error: false,
   };
   let official = officialCache;
+  let temporary = false;
   let officialWarning = "";
   const scheduler = createScanSchedule(win, (trigger) =>
     scan({ trigger }).catch(() => {}),
@@ -39,6 +41,8 @@ export function createApp({
 
   function update(fields) {
     if (signal.aborted) return;
+    if (temporary && fields.status && !fields.error)
+      fields.status = "网站存储受限，刷新后检测结果会丢失。 " + fields.status;
     view = { ...view, ...fields };
     for (const listener of subscribers) listener(view);
   }
@@ -47,12 +51,17 @@ export function createApp({
     const [settings, cachedOfficial] = await Promise.all([
       store.get("settings"),
       store.get("official"),
-    ]);
+    ]).catch(error => {
+      if (!["SecurityError", "NotAllowedError", "InvalidStateError"].includes(error.name))
+        throw error;
+      temporary = true;
+      return [];
+    });
     if (signal.aborted) return;
     official = selectOfficialCache(officialCache, cachedOfficial);
     update({
       settings: { ...DEFAULT_SETTINGS, ...settings },
-      status: "点「立即检测」拉取最新活动，也可以直接打开面板看上次的记录。",
+      status: temporary ? "点「立即检测」查看最新活动。" : "点「立即检测」拉取最新活动，也可以直接打开面板看上次的记录。",
     });
     scheduler.start(view.settings);
   })();
@@ -87,14 +96,22 @@ export function createApp({
   }
 
   async function underSourceLock(key, task, { wait = false } = {}) {
-    const locks = win.navigator.locks;
+    const locks = optional(() => win.navigator.locks);
     if (!locks?.request) return task();
     const options = wait ? { signal } : { ifAvailable: true };
-    return locks.request("yjcm-stargazer:" + key, options, (lock) => {
-      if (signal.aborted) return;
-      if (lock) return task();
-      update({ status: "另一个游戏窗口正在检测，这里先跳过。" });
-    });
+    let entered = false;
+    try {
+      return await locks.request("yjcm-stargazer:" + key, options, (lock) => {
+        entered = true;
+        if (signal.aborted) return;
+        if (lock) return task();
+        update({ status: "另一个游戏窗口正在检测，这里先跳过。" });
+      });
+    } catch (error) {
+      if (!entered && !signal.aborted && ["SecurityError", "NotAllowedError"].includes(error.name))
+        return task();
+      throw error;
+    }
   }
 
   async function refreshOfficial() {
@@ -102,22 +119,21 @@ export function createApp({
       const result = await fetchOfficial(
         (html) => new win.DOMParser().parseFromString(html, "text/html"),
         (url) => fetchAnnouncementText(url, { ...transport, signal }),
+        Date.now(), official,
       );
       if (signal.aborted) return;
-      await store.set("official", result);
       official = result;
-      officialWarning = "";
+      officialWarning = result.partial ? "部分公告未能更新。" : "";
+      if (!temporary) await store.set("official", result).catch(() => {
+        officialWarning += "公告未能保存。";
+      });
     } catch (error) {
-      officialWarning =
-        "官网更新失败，使用已保存公告（采集 " +
-        chinaTime(Date.parse(official.fetchedAt)) +
-        "）：" +
-        error.message;
+      officialWarning = "官网更新失败，仅使用仍有效的公告和游戏配置。" + error.message;
     }
   }
 
   async function applyResult(key, old, result) {
-    const record = await store.commitPrepared(key, result.prepared, old, {
+    const record = temporary ? null : await store.commitPrepared(key, result.prepared, old, {
       signal,
     });
     update({ source: key, record, report: result.report });
@@ -130,7 +146,7 @@ export function createApp({
       const { url, key } = source();
       return underSourceLock(key, async () => {
         update({ status: "正在获取最新游戏活动…" });
-        const old = await store.read(key);
+        const old = temporary ? null : await store.read(key);
         const bytes = await fetchArchive(url, {
           fetcher: configFetcher(transport),
           signal,
@@ -162,7 +178,7 @@ export function createApp({
         const report = await applyResult(key, old, result);
         const { added, modified, removed } = report.counts;
         update({
-          status: report.baseline
+          status: temporary ? "检测完成，本次结果仅供查看" : report.baseline
             ? "检测完成，已记录当前活动"
             : "检测完成 · 新增 " +
               added +
@@ -179,8 +195,11 @@ export function createApp({
   function loadCached() {
     return run(async () => {
       const { key } = source();
-      if (view.source === key && view.report) return view.report;
-      const record = await store.read(key);
+      const day = t => Math.floor((t + 28800000) / 86400000);
+      if (view.source === key && view.report &&
+          (temporary || day(Date.parse(view.report.generatedAt)) === day(Date.now())))
+        return view.report;
+      const record = temporary ? null : await store.read(key);
       const report = record?.report
         ? await compute("restore", { old: workerState(record), official })
         : null;
@@ -188,7 +207,7 @@ export function createApp({
         source: key,
         record,
         report,
-        status: report
+        status: temporary ? "点「立即检测」查看当前活动。" : report
           ? "已载入缓存"
           : "本地还没有记录，点右上角「立即检测」就能读取当前活动。",
       });
@@ -198,6 +217,7 @@ export function createApp({
 
   function importSnapshot(bytes, confirm) {
     return run(async () => {
+      if (temporary) throw new Error("请允许游戏网站保存数据后再导入记录");
       const { key } = source();
       const info = await compute("inspect", { bytes, key });
       if (!(await confirm(info)) || signal.aborted) return;
@@ -235,7 +255,7 @@ export function createApp({
     async loadDrawCatalog({ fresh = false } = {}) {
       await ready;
       const { url, key } = source();
-      if (!fresh) {
+      if (!fresh && !temporary) {
         const record =
           view.source === key && view.record
             ? view.record

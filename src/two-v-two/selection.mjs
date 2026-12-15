@@ -1,5 +1,6 @@
 import manifest from "../../assets/2v2/manifest.json" with { type: "json" };
 import { readLayaSelection } from "./laya-selection.mjs";
+import { observeDOM } from "../browser-access.mjs";
 
 const knownModes = new Set(Object.keys(manifest.modes).map(Number));
 const knownIds = new Set(manifest.publicGeneralIds);
@@ -199,8 +200,8 @@ export function createSelectionAdapter(document, page = document.defaultView) {
   }
 
   function observe() {
-    if (observer) return;
-    observer = new win.MutationObserver((mutations) => {
+    if (layaTimer != null) return;
+    observer = observeDOM(win, (mutations) => {
       if (
         mutations.some(
           (mutation) =>
@@ -211,14 +212,13 @@ export function createSelectionAdapter(document, page = document.defaultView) {
         )
       )
         changed();
-    });
-    layaTimer = win.setInterval(changed, 500);
-    observer.observe(document.documentElement, {
+    }, document.documentElement, {
       subtree: true,
       childList: true,
       attributes: true,
       attributeFilter: OBSERVED_ATTRS,
     });
+    layaTimer = win.setInterval(changed, 500);
     document.addEventListener("visibilitychange", changed);
     document.addEventListener("fullscreenchange", changed);
     win.addEventListener("resize", changed, { passive: true });
@@ -229,6 +229,7 @@ export function createSelectionAdapter(document, page = document.defaultView) {
     observer?.disconnect();
     observer = null;
     win.clearInterval(layaTimer);
+    layaTimer = null;
     if (frame !== null) win.cancelAnimationFrame(frame);
     frame = null;
     source = null;

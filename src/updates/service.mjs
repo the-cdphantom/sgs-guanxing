@@ -1,4 +1,5 @@
 import { Store } from "../storage.mjs";
+import { database, optional } from "../browser-access.mjs";
 import { compareVersions, verifyRelease } from "./release.mjs";
 import { fetchRelease } from "./transport.mjs";
 import { updateChoice } from "./channels.mjs";
@@ -15,7 +16,7 @@ export function createUpdates({
   win,
   version,
   config,
-  store = new Store(win.indexedDB),
+  store = new Store(database(win)),
   request = (url, options) => fetchRelease(win, url, options),
   now = Date.now,
   random = Math.random,
@@ -23,7 +24,9 @@ export function createUpdates({
   const { channels, publicKeys } = config;
   const document = win.document;
   const sources = new Map(channels.map((channel) => [channel.id, channel]));
-  const supported = Boolean(win.isSecureContext && win.crypto?.subtle);
+  const subtle = optional(() => win.isSecureContext && win.crypto?.subtle);
+  const supported = Boolean(subtle);
+  let locks = optional(() => win.navigator.locks);
   const lifecycle = new AbortController();
   const listeners = new Set();
   let result = {}, timer, inFlight, auto = true, storageOK = true;
@@ -42,7 +45,7 @@ export function createUpdates({
   async function verified(entry) {
     if (!sources.has(entry?.id)) return null;
     try {
-      const release = await verifyRelease(entry.text, publicKeys, win.crypto.subtle);
+      const release = await verifyRelease(entry.text, publicKeys, subtle);
       if (release.channels.includes(entry.id)) return { id: entry.id, text: entry.text, release };
     } catch {}
     return null;
@@ -105,7 +108,7 @@ export function createUpdates({
   function schedule(delay) {
     win.clearTimeout(timer);
     if (view.channel !== "github" || !auto || !storageOK || !supported || !channels.length || lifecycle.signal.aborted ||
-        !win.navigator.locks?.request || document.hidden || win.navigator.onLine === false) return;
+        !locks?.request || document.hidden || win.navigator.onLine === false) return;
     timer = win.setTimeout(() => void check().catch(() => {}), delay);
   }
   function delayNext() {
@@ -198,17 +201,26 @@ export function createUpdates({
     if (manual) lastManual = requestedAt;
     inFlight = ready.then(async () => {
       if (lifecycle.signal.aborted) return;
-      const locks = win.navigator.locks;
       if (!locks?.request) {
         if (manual) await poll(true, requestedAt, previousCheck);
         return;
       }
-      await locks.request(LOCK, { signal: lifecycle.signal }, () => poll(manual, requestedAt, previousCheck));
+      let entered = false;
+      try {
+        await locks.request(LOCK, { signal: lifecycle.signal }, () => {
+          entered = true;
+          return poll(manual, requestedAt, previousCheck);
+        });
+      } catch (error) {
+        if (entered || !["SecurityError", "NotAllowedError"].includes(error.name)) throw error;
+        locks = null;
+        if (manual && !lifecycle.signal.aborted) await poll(true, requestedAt, previousCheck);
+      }
     }).catch(() => {
       if (!lifecycle.signal.aborted) emit({ status: "unavailable", candidate: null, links: [] });
     }).finally(() => {
       inFlight = null;
-      if (!lifecycle.signal.aborted && win.navigator.locks?.request && win.navigator.onLine !== false)
+      if (!lifecycle.signal.aborted && locks?.request && win.navigator.onLine !== false)
         delayNext();
     }).then(() => view);
     return inFlight;

@@ -1,4 +1,4 @@
-import cachedOfficial from "../src/official-cache.json" with { type: "json" };
+import cachedOfficial from "./fixtures/october.mjs";
 const isolatedOfficial = {
   articles: cachedOfficial.articles.map((a) => ({ ...a, sections: [] })),
 };

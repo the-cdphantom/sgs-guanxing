@@ -1,4 +1,4 @@
-import { parseChinaTime } from "./core.mjs";
+import { parseChinaTime, timeRange } from "./core.mjs";
 
 export const OFFICIAL_URL = "https://x.sanguosha.com/news/activity";
 const DAY = 86400000;
@@ -7,20 +7,22 @@ const clean = (s) =>
     .replace(/\u00a0/g, " ")
     .replace(/[ \t]+/g, " ")
     .trim();
+const cycle = /(\d{1,2})[./月](\d{1,2})日?\s*[-~～—–至]\s*(\d{1,2})[./月](\d{1,2})日?/;
 export function announcementLinks(doc) {
-  return [...doc.querySelectorAll(".press-list a[href]")]
-    .map((a) => ({
-      url: new URL(a.getAttribute("href"), OFFICIAL_URL).href,
-      title: clean(a.querySelector(".press-name")?.textContent).replace(
-        /^活动\s*/,
-        "",
-      ),
-    }))
-    .filter(
-      (a) =>
-        /^https:\/\/x\.sanguosha\.com\/news\/\d+_\d+_\d+\.html$/.test(a.url) &&
-        /\d+[./]\d+\s*[-~～—]\s*\d+[./]\d+/.test(a.title),
-    );
+  const links = new Map();
+  for (const a of doc.querySelectorAll(".press-list a[href], a[href] .press-name")) {
+    const anchor = a.closest("a");
+    let url;
+    try {
+      url = new URL(anchor.getAttribute("href"), OFFICIAL_URL);
+    } catch { continue; }
+    if (url.origin !== "https://x.sanguosha.com" || url.username || url.password ||
+        !/^\/news\/\d{8}_\d+_\d+\.html$/.test(url.pathname)) continue;
+    const title = clean(anchor.querySelector(".press-name")?.textContent || anchor.textContent).replace(/^活动\s*/, "");
+    const href = url.origin + url.pathname;
+    if (cycle.test(title)) links.set(href, { url: href, title });
+  }
+  return [...links.values()];
 }
 export function classifyOfficial(name) {
   for (const [re, label] of [
@@ -45,18 +47,12 @@ export function classifyOfficial(name) {
     if (re.test(name)) return label;
   return "其他活动";
 }
-export function parseAnnouncement(
-  doc,
-  url,
-  fetchedAt = new Date().toISOString(),
-) {
-  const titleNode = doc.querySelector(".press-title");
-  const title = clean(titleNode?.childNodes[0]?.textContent);
-  const content = doc.querySelector(".press-content");
-  if (!title || !content) throw new Error("官网公告结构未识别");
-  const year = Number(url.match(/\/news\/(\d{4})/)?.[1]);
-  const m = title.match(/(\d+)[./](\d+)\s*[-~～—]\s*(\d+)[./](\d+)/);
-  if (!m || !year) throw new Error("公告标题没有活动周期");
+function cycleRange(title, url) {
+  const issued = url.match(/\/news\/(\d{4})(\d{2})/);
+  const m = title.match(cycle);
+  if (!m || !issued) throw new Error("公告标题没有活动周期");
+  const year = +issued[1] + (+issued[2] === 12 && +m[1] === 1 ? 1 :
+    +issued[2] === 1 && +m[1] === 12 ? -1 : 0);
   const date = (y, mo, day, end = false) =>
     `${y}-${String(mo).padStart(2, "0")}-${String(day).padStart(2, "0")} ${end ? "23:59:59" : "00:00:00"}`;
   const startRaw = date(year, m[1], m[2]),
@@ -65,6 +61,18 @@ export function parseAnnouncement(
     end = parseChinaTime(endRaw);
   if (start === null || end === null || end < start || end - start > 31 * DAY)
     throw new Error("公告周期无效");
+  return { start, end, startRaw, endRaw };
+}
+export function parseAnnouncement(doc, url, fetchedAt = new Date().toISOString()) {
+  const titleNode = doc.querySelector(".press-title")?.cloneNode(true);
+  titleNode?.querySelectorAll(".detail-time").forEach(node => node.remove());
+  titleNode?.querySelectorAll("p").forEach(node => {
+    if (!cycle.test(node.textContent)) node.remove();
+  });
+  const title = clean(titleNode?.textContent);
+  const content = doc.querySelector(".press-content");
+  if (!title || !content?.textContent.trim()) throw new Error("官网公告结构未识别");
+  const { start, end, startRaw, endRaw } = cycleRange(title, url);
   const sections = [];
   let major = "",
     active = null;
@@ -91,9 +99,11 @@ export function parseAnnouncement(
       heading(major);
       return;
     }
-    const dates = [
-      ...text.matchAll(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/g),
-    ].map((m) => m[0]);
+    const dates = Array.from(
+      text.matchAll(/(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/g),
+      ([, y, mo, d, h, mi, sec = "00"]) =>
+        `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")} ${h.padStart(2, "0")}:${mi}:${sec}`,
+    );
     if (dates.length >= 2 && /时间/.test(text)) {
       if (active)
         Object.assign(active, {
@@ -182,67 +192,94 @@ export function parseAnnouncement(
         s.start !== null &&
         s.end !== null &&
         s.end - s.start <= 31 * DAY &&
-        s.start >= start &&
-        s.end <= end + DAY,
+        s.start <= s.end && s.start <= end && s.end >= start,
     ),
   };
 }
-export function selectOfficialCache(bundled, cached) {
+function retainPeriods(articles, backup, now) {
+  for (const a of backup?.articles || [])
+    if (a?.end >= now && Array.isArray(a.sections) &&
+        !articles.some(b => b.start === a.start || b.url === a.url))
+      articles.push(a);
+  return articles;
+}
+
+export function selectOfficialCache(bundled, cached, now = Date.now()) {
   const cachedAt = Date.parse(cached?.fetchedAt);
   const bundledAt = Date.parse(bundled.fetchedAt);
   if (!Array.isArray(cached?.articles) || !Number.isFinite(cachedAt))
     return bundled;
-  if (
-    cachedAt > bundledAt ||
+  const newer = cachedAt > bundledAt ||
     (cachedAt === bundledAt &&
-      (cached.parserVersion ?? 0) >= (bundled.parserVersion ?? 0))
-  )
-    return cached;
-  return bundled;
+      (cached.parserVersion ?? 0) >= (bundled.parserVersion ?? 0));
+  const primary = newer ? cached : bundled;
+  const articles = retainPeriods([...primary.articles], newer ? bundled : cached, now);
+  return articles.length === primary.articles.length ? primary : { ...primary, articles };
 }
 
-export async function fetchOfficial(parse, fetchText, now = Date.now()) {
+export async function fetchOfficial(parse, fetchText, now = Date.now(), cached) {
+  now = Math.floor(now / 1000) * 1000;
   const links = announcementLinks(parse(await fetchText(OFFICIAL_URL)));
-  if (!links.length) throw new Error("官网活动列表未识别");
-  const result = [];
-  for (const link of links.slice(0, 4)) {
-    const article = parseAnnouncement(
-      parse(await fetchText(link.url)),
-      link.url,
-    );
-    result.push(article);
-    if (article.start <= now && article.end >= now) break;
+  // Select by dates before limiting requests. Pinned posts may precede either issue.
+  const current = [], future = [];
+  for (const { title, url } of links) {
+    let range;
+    try { range = cycleRange(title, url); } catch { continue; }
+    if (range.end >= now)
+      (range.start <= now ? current : future).push({ ...range, url });
   }
+  const selected = [
+    ...current.sort((a, b) => b.start - a.start).slice(0, 2),
+    ...future.sort((a, b) => a.start - b.start).slice(0, 2),
+  ];
+  const results = await Promise.allSettled(selected.map(async ({ url }) =>
+    parseAnnouncement(parse(await fetchText(url)), url)));
+  const articles = results.filter(r => r.status === "fulfilled" && r.value.end >= now)
+    .map(r => r.value);
+  if (!articles.length) throw new Error("未取得有效的活动公告");
   return {
-    parserVersion: 2,
+    parserVersion: 3,
+    partial: results.some(r => r.status === "rejected"),
     fetchedAt: new Date().toISOString(),
-    articles: result,
+    articles: retainPeriods(articles, cached, now),
   };
 }
-export function selectPeriod(official, now) {
-  const articles = official?.articles || [];
+
+// Only use the shared holiday tab schedule, never an individual task's expiry.
+function tabEnd(tabs, now) {
+  const counts = new Map();
+  for (const row of Array.isArray(tabs) ? tabs : []) {
+    if (!row) continue;
+    const { start, end } = timeRange(row);
+    if (start != null && start <= now && end >= now && end - start < 28 * DAY)
+      counts.set(end, (counts.get(end) || 0) + 1);
+  }
+  return [...counts].sort(([a, n], [b, m]) => m - n || a - b)[0]?.[0];
+}
+
+export function selectPeriod(official, now, holiday) {
+  now = Math.floor(now / 1000) * 1000;
+  const articles = (official?.articles || []).filter(a =>
+    a && Number.isFinite(a.start) && Number.isFinite(a.end) && a.end >= a.start);
   const current = articles
     .filter((a) => a.start <= now && a.end >= now)
     .sort((a, b) => b.start - a.start)[0];
-  if (!current)
-    return {
-      verified: false,
-      message: "未取得覆盖今天的官网活动公告，请更新公告后检测。",
-      current: null,
-      next: null,
-    };
-  const nextStart = current.end + 1000;
-  const next = articles
-    .filter((a) => a.start >= nextStart)
+  const boundary = current?.end ?? tabEnd(holiday?.HolidayFirstTabConf, now)
+    ?? tabEnd(holiday?.HolidaySecondTabConf, now);
+  const candidate = articles
+    .filter((a) => a.start > (current?.end ?? now))
     .sort((a, b) => a.start - b.start)[0];
+  const next = candidate?.start <= (boundary ?? now) + 7 * DAY ? candidate : null;
+  const currentEnd = next ? Math.min(boundary ?? Infinity, next.start - 1000) : boundary ?? now;
+  const nextStart = currentEnd + 1000;
   return {
-    verified: true,
-    current,
+    verified: !!current,
+    current: current || null,
+    currentEnd,
     nextStart,
     nextEnd: next?.end ?? nextStart + 7 * DAY - 1000,
-    next: next || null,
-    message: next
-      ? "下期范围按官网公告。"
-      : "下期从当期结束后起筛选 7 天；这是候选检索窗口，下期正式结束时间尚待公告。",
+    next,
+    message: (current ? "" : "当期按游戏配置显示，未对照官网公告。") +
+      (next ? "下期范围按官网公告。" : "下期列出随后 7 天的配置候选，未对照官网公告。"),
   };
 }
