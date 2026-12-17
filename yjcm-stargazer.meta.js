@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         观星问计
 // @namespace    local.yjcm.stargazer
-// @version      0.1.5
+// @version      0.1.6
 // @description  观星问计：一将成名活动配置、武将资料、斗地主图鉴与 2v2 组阵
 // @match        *://*.sanguosha.com/10/*
 // @match        *://*.sanguosha.com/x/*
