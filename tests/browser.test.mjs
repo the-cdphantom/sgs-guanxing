@@ -115,6 +115,8 @@ test("独立打包插件在无宿主页面完成检测、搜索、配色和失�
   const workers = installWorker(w, { now: Date.parse("2026-10-10T08:00:00Z") });
   let fetches = 0;
   let fail = false;
+  let channelReply;
+  const configCalls = [];
   Object.defineProperty(w, "crypto", { value: globalThis.crypto });
   Object.assign(w, {
     indexedDB: new IDBFactory(),
@@ -161,8 +163,14 @@ test("独立打包插件在无宿主页面完成检测、搜索、配色和失�
       Object.entries(tables).map(([k, v]) => [k, strToU8(JSON.stringify(v))]),
     ),
   );
-  w.fetch = async () => {
+  w.fetch = async (address) => {
     fetches++;
+    const path = new URL(address).pathname;
+    configCalls.push(path);
+    if (path.startsWith("/channel/")) {
+      if (!channelReply) throw new TypeError("Failed to fetch");
+      return new Response(channelReply);
+    }
     return fail
       ? new Response("blocked", { status: 403 })
       : new Response(bytes);
@@ -170,6 +178,8 @@ test("独立打包插件在无宿主页面完成检测、搜索、配色和失�
   w.GM_xmlhttpRequest = (options) => {
     assert.equal(options.anonymous, true);
     if (options.responseType === "arraybuffer") {
+      configCalls.push("GM " + new URL(options.url).pathname);
+      if (options.url.includes("/channel/")) return options.onerror();
       options.onload({ status: fail ? 403 : 200, response: bytes.buffer });
       return;
     }
@@ -278,6 +288,75 @@ test("独立打包插件在无宿主页面完成检测、搜索、配色和失�
     const settings = await savedStore.get("settings");
     assert.equal(settings.scanOnOpen, true);
     assert.equal(settings.auto, false);
+    const primary = "/channel/res/config/Config.sgs", backup = "/10/pc/res/config/Config.sgs";
+    const key = w.location.origin + primary;
+    const detected = key + "?token=private";
+    w.configCustomUrl = detected;
+    const scan = async () => {
+      configCalls.length = 0;
+      const button = ui.querySelector('[data-act="scan"]');
+      button.click();
+      await until(() => configCalls.length && !button.disabled);
+      return ui.querySelector(".status").textContent;
+    };
+    channelReply = bytes;
+    assert.doesNotMatch(await scan(), /保底/);
+    const { revision } = await savedStore.read(key);
+    const empty = zipSync(Object.fromEntries(Object.entries(tables)
+      .filter(([k]) => k !== "TaskConfig.sgs")
+      .map(([k, v]) => [k, strToU8(JSON.stringify(v))])));
+    for (const reply of [null, "<html/>", "PKbroken", empty]) {
+      channelReply = reply;
+      assert.match(await scan(), /检测完成.*官网保底配置/);
+      assert.deepEqual(configCalls, reply ? [primary, backup] : [primary, "GM " + primary, backup]);
+      assert.equal((await savedStore.read(key)).revision, revision);
+      assert.deepEqual(await savedStore.get("lastConfig"), { primary: key, key: w.location.origin + backup });
+      assert.match(ui.querySelector(".content").textContent, /测试活动/);
+      assert.doesNotMatch(ui.querySelector(".summary").textContent, /token|private/);
+    }
+    const stale = { ...tables, "TaskConfig.sgs": { TaskConf: [{
+      TaskID: 7, TaskName: "旧任务", TaskStartTimeStr: "2025-10-01", TaskFinishEndTimeStr: "2025-10-02",
+    }] } };
+    channelReply = zipSync(Object.fromEntries(Object.entries(stale)
+      .map(([k,v]) => [k, strToU8(JSON.stringify(v))])));
+    assert.match(await scan(), /官网保底配置/);
+    assert.deepEqual(configCalls, [primary, backup]);
+    assert.equal((await savedStore.read(key)).revision, revision);
+    {
+      // Drop the in-memory view without removing the saved channel snapshot.
+      await setManual(detected);
+      await setManual("");
+      configCalls.length = 0;
+      ui.querySelector('[data-act="close"]').click();
+      ui.querySelector(".launch").click();
+      await until(() => ui.querySelector(".status").textContent.includes("上次检测使用官网保底配置"));
+      assert.match(ui.querySelector(".summary").textContent, /保底配置 https:\/\/web\.sanguosha\.com\/10\//);
+      assert.deepEqual(configCalls, []);
+    }
+    fail = true;
+    assert.match(await scan(), /暂未查到.*武将资料/);
+    assert.deepEqual(configCalls, [primary, backup, backup.replace("/10/", "/x/")]);
+    assert.equal((await savedStore.read(key)).revision, revision + 1);
+    fail = false;
+    channelReply = bytes;
+    assert.doesNotMatch(await scan(), /保底/);
+    assert.deepEqual(configCalls, [primary]);
+    assert.equal((await savedStore.read(key)).revision, revision + 2);
+    async function setManual(value) {
+      ui.querySelector(".url").value = value;
+      ui.querySelector('[data-act="save"]').click();
+      await until(() => !ui.querySelector('[data-act="scan"]').disabled &&
+        ui.querySelector(".status").textContent.includes("设置已保存"));
+      assert.equal((await savedStore.get("settings")).url, value);
+    }
+    await setManual(detected);
+    channelReply = null;
+    assert.match(await scan(), /指定配置未能读取/);
+    assert.doesNotMatch(ui.querySelector(".status").textContent, /Failed to fetch|token|private/);
+    assert.deepEqual(configCalls, [primary, "GM " + primary]);
+    await setManual("");
+    delete w.configCustomUrl;
+    assert.match(await scan(), /检测完成/);
     savedStore.close();
     const supportedWorker = w.Worker;
     w.Worker = class {

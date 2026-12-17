@@ -120,6 +120,7 @@ export function imageNotes(report, scope) {
         : "下期检索周期待更新；下期候选，以正式公告为准";
   return [
     period,
+    report.configFallback ? "本次使用官网保底配置" : "",
     p?.message,
     report.officialWarning,
     `检测：${chinaTime(Date.parse(report.generatedAt))} · 公告采集：${report.officialFetchedAt ? chinaTime(Date.parse(report.officialFetchedAt)) : "未取得"}`,

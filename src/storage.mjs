@@ -91,7 +91,7 @@ export class Store {
     );
   }
 
-  async commitPrepared(source, prepared, expected, { signal } = {}) {
+  async commitPrepared(source, prepared, expected, { signal, primary } = {}) {
     const db = await this.open();
     if (signal?.aborted) throw new Error("快照保存已取消");
     return new Promise((resolve, reject) => {
@@ -140,6 +140,7 @@ export class Store {
           lastChanges: prepared.lastChanges || old?.lastChanges || null,
         };
         values.put(saved, key);
+        if (primary) values.put({ primary, key: source }, "lastConfig");
       };
     });
   }

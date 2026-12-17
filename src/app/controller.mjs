@@ -1,8 +1,7 @@
 import { fetchArchive } from "../archive.mjs";
-import { sourceKey } from "../core.mjs";
 import { fetchOfficial, selectOfficialCache } from "../official.mjs";
 import officialCache from "../official-cache.json" with { type: "json" };
-import { diagnostics, discoverURL, trustedConfig } from "../platform.mjs";
+import { configCandidates, diagnostics, trustedConfig } from "../platform.mjs";
 import { createScanSchedule, DEFAULT_SETTINGS } from "../scan-schedule.mjs";
 import { Store } from "../storage.mjs";
 import { optional, database } from "../browser-access.mjs";
@@ -69,12 +68,35 @@ export function createApp({
     update({ status: "初始化失败：" + error.message, error: true }),
   );
 
-  function source() {
-    const url = view.settings.url
-      ? trustedConfig(view.settings.url)
-      : discoverURL(page);
-    if (!url) throw new Error("请填写官方公开的数据地址（Config.sgs）");
-    return { url, key: sourceKey(url) };
+  function candidates() {
+    return configCandidates(page, view.settings.url);
+  }
+
+  // Only use the stored hint for local snapshots, never for network requests.
+  async function cachedSource(sources = candidates()) {
+    if (view.settings.url) return sources[0];
+    const last = temporary ? null : await store.get("lastConfig");
+    const key = temporary ? view.source :
+      last?.primary === sources[0].key ? last.key : null;
+    return sources.find(source => source.key === key) ?? sources[0];
+  }
+
+  async function downloadConfig(url, automatic) {
+    let bytes;
+    try {
+      bytes = await fetchArchive(url, {
+        fetcher: configFetcher(transport),
+        signal,
+        timeout: automatic ? 25000 : 60000,
+      });
+    } catch (error) {
+      if (signal.aborted) throw new Error("配置读取已取消");
+      const code = String(error?.message).match(/HTTP \d{3}\b/)?.[0];
+      return { invalidConfig: code || "下载失败或连接超时" };
+    }
+    if (bytes[0] !== 0x50 || bytes[1] !== 0x4b)
+      return { invalidConfig: "未收到有效的游戏配置包" };
+    return { bytes };
   }
 
   async function run(work) {
@@ -127,14 +149,14 @@ export function createApp({
       if (!temporary) await store.set("official", result).catch(() => {
         officialWarning += "公告未能保存。";
       });
-    } catch (error) {
-      officialWarning = "官网更新失败，仅使用仍有效的公告和游戏配置。" + error.message;
+    } catch {
+      officialWarning = "官网更新失败，仅使用仍有效的公告和游戏配置。";
     }
   }
 
-  async function applyResult(key, old, result) {
+  async function applyResult(key, old, result, primary) {
     const record = temporary ? null : await store.commitPrepared(key, result.prepared, old, {
-      signal,
+      signal, primary,
     });
     update({ source: key, record, report: result.report });
     return result.report;
@@ -143,22 +165,46 @@ export function createApp({
   function scan({ trigger = "manual" } = {}) {
     if (trigger === "manual") scheduler.cancelStartup();
     return run(async () => {
-      const { url, key } = source();
-      return underSourceLock(key, async () => {
-        update({ status: "正在获取最新游戏活动…" });
+      const sources = candidates();
+      const primary = view.settings.url ? undefined : sources[0].key;
+      let news, reason, quiet;
+      for (const source of sources) {
+        if (signal.aborted) return;
+        const outcome = await underSourceLock(source.key, () => attempt(source));
+        if (outcome?.quiet) {
+          quiet ??= outcome.quiet;
+          continue;
+        }
+        if (!outcome?.invalidConfig) return outcome;
+        reason = outcome.invalidConfig;
+      }
+      // A valid schedule may genuinely have a gap. Only save it if no
+      // candidate has live data, rechecking its revision inside the lock.
+      if (quiet) return underSourceLock(quiet.key, () => finish(quiet));
+      const hint = primary ? "请检查网络或脚本的网站访问权限后重试。" :
+        "请检查指定地址，或清空地址后保存以启用自动保底。";
+      throw new Error((primary ? "自动检测和官网保底均未成功" : "指定配置未能读取") +
+        "（" + reason + "）。" + hint + (view.report ? "当前仍显示上次结果。" : ""));
+
+      async function attempt({ url, key, fallback }) {
+        update({ status: fallback ? "正在尝试官网保底配置…" : "正在获取最新游戏活动…" });
+        const { bytes, invalidConfig } = await downloadConfig(url, !!primary);
+        if (invalidConfig) return { invalidConfig };
+        if (!news) {
+          update({ status: "正在更新官网公告并核对活动…" });
+          news = refreshOfficial();
+        }
         const old = temporary ? null : await store.read(key);
-        const bytes = await fetchArchive(url, {
-          fetcher: configFetcher(transport),
-          signal,
-        });
-        update({ status: "正在更新官网公告并核对活动…" });
-        await refreshOfficial();
+        await news;
+        if (signal.aborted) return;
         update({ status: "正在整理活动与武将数据…" });
         const result = await compute(
           "scan",
           {
             bytes,
             key,
+            checkConfig: true,
+            configFallback: fallback,
             old: workerState(old),
             official,
             officialWarning,
@@ -175,39 +221,45 @@ export function createApp({
                   progress.file,
             }),
         );
-        const report = await applyResult(key, old, result);
+        if (result.invalidConfig) return result;
+        const empty = ![result.report.ongoing, result.report.upcoming].some(rows =>
+          rows.some(row => row.evidenceType !== "announcement"));
+        const parsed = { key, old, result, fallback, empty };
+        if (primary && empty) return { quiet: parsed };
+        return finish(parsed);
+      }
+
+      async function finish({ key, old, result, fallback, empty }) {
+        const report = await applyResult(key, old, result, primary);
         const { added, modified, removed } = report.counts;
-        update({
-          status: temporary ? "检测完成，本次结果仅供查看" : report.baseline
-            ? "检测完成，已记录当前活动"
-            : "检测完成 · 新增 " +
-              added +
-              " / 修改 " +
-              modified +
-              " / 删除 " +
-              removed,
-        });
+        const message = empty ? "配置中暂未查到本期或下期活动，仍可查看武将资料"
+          : temporary ? "本次结果仅供查看" : report.baseline ? "已记录当前活动"
+          : `新增 ${added} / 修改 ${modified} / 删除 ${removed}`;
+        update({ status: "检测完成 · " + (fallback ? "已使用官网保底配置 · " : "") +
+          message + (fallback ? " · " + key : "") });
         return report;
-      });
+      }
     });
   }
 
   function loadCached() {
     return run(async () => {
-      const { key } = source();
+      const { key, fallback } = await cachedSource();
       const day = t => Math.floor((t + 28800000) / 86400000);
-      if (view.source === key && view.report &&
+      if (view.source === key && view.report && !!view.report.configFallback === fallback &&
           (temporary || day(Date.parse(view.report.generatedAt)) === day(Date.now())))
         return view.report;
       const record = temporary ? null : await store.read(key);
       const report = record?.report
         ? await compute("restore", { old: workerState(record), official })
         : null;
+      if (report) report.configFallback = fallback;
       update({
         source: key,
         record,
         report,
-        status: temporary ? "点「立即检测」查看当前活动。" : report
+        status: report && fallback ? "上次检测使用官网保底配置 " + key
+          : temporary ? "点「立即检测」查看当前活动。" : report
           ? "已载入缓存"
           : "本地还没有记录，点右上角「立即检测」就能读取当前活动。",
       });
@@ -218,7 +270,7 @@ export function createApp({
   function importSnapshot(bytes, confirm) {
     return run(async () => {
       if (temporary) throw new Error("请允许游戏网站保存数据后再导入记录");
-      const { key } = source();
+      const { key, fallback } = await cachedSource();
       const info = await compute("inspect", { bytes, key });
       if (!(await confirm(info)) || signal.aborted) return;
       return underSourceLock(
@@ -228,6 +280,7 @@ export function createApp({
           const result = await compute("import", {
             bytes,
             key,
+            configFallback: fallback,
             old: workerState(old),
             official,
             officialWarning,
@@ -254,28 +307,46 @@ export function createApp({
     importSnapshot,
     async loadDrawCatalog({ fresh = false } = {}) {
       await ready;
-      const { url, key } = source();
+      const sources = candidates();
+      const automatic = !view.settings.url;
       if (!fresh && !temporary) {
+        const { key } = await cachedSource(sources);
         const record =
           view.source === key && view.record
             ? view.record
             : await store.read(key);
-        if (record?.snapshot)
-          return compute("draw-catalog", {
+        if (record?.snapshot) {
+          const catalog = await compute("draw-catalog", {
             bytes: record.snapshot,
             packed: true,
+            checkConfig: true,
           });
+          if (!catalog.invalidConfig) return catalog;
+        }
       }
-      const bytes = await fetchArchive(url, {
-        fetcher: configFetcher(transport),
-        signal,
-      });
-      return compute("draw-catalog", { bytes, key });
+      // Drawing never commits an activity snapshot or changes its source hint.
+      let reason;
+      for (const { url, key } of sources) {
+        if (signal.aborted) throw new Error("配置读取已取消");
+        const { bytes, invalidConfig } = await downloadConfig(url, automatic);
+        if (invalidConfig) {
+          reason = invalidConfig;
+          continue;
+        }
+        const catalog = await compute("draw-catalog", { bytes, key, checkConfig: true });
+        if (!catalog.invalidConfig) return catalog;
+        reason = catalog.invalidConfig;
+      }
+      throw new Error("抽卡目录未能读取（" + reason + "）");
     },
     loadChanges: () =>
       view.record?.lastChanges &&
       compute("unpack", { bytes: view.record.lastChanges }),
-    diagnostics: () => diagnostics(page),
+    diagnostics: () => ({
+      ...diagnostics(page),
+      lastReportSource: view.source || null,
+      configFallback: !!view.report?.configFallback,
+    }),
     preferences: {
       get: (key) => store.get(key),
       set: (key, value) => store.set(key, value),

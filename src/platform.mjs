@@ -1,5 +1,6 @@
 import metadata from "../package.json" with { type: "json" };
 import { optional } from "./browser-access.mjs";
+import { DEFAULT_URL, sourceKey } from "./core.mjs";
 
 const gamePage = /^\/(10|x|10th)\/pc(?:\/(?:(?:[a-z0-9]+_)?index\.(?:php|html))?)?$/i;
 const configPath = /\/res\/config\/Config\.sgs$/i;
@@ -56,7 +57,10 @@ export function discoverConfig(page) {
   const resources = optional(() => page.performance.getEntriesByType("resource")) || [];
   for (const entry of [...resources].reverse()) {
     const url = trustedConfig(entry.name, base);
-    if (url) return { url, via: "resource" };
+    // Our own downloads also appear here. They must not pin the next scan
+    // to a backup after the game's original source recovers.
+    if (url && !new URL(url).searchParams.has("_yjcm_stargazer"))
+      return { url, via: "resource" };
   }
 
   const roots = [optional(() => page.configCustomUrl), optional(() => page.staticRoot)];
@@ -85,6 +89,24 @@ export function discoverConfig(page) {
 
 export function discoverURL(page) {
   return discoverConfig(page).url;
+}
+
+export function configCandidates(page, manual) {
+  if (manual) {
+    const url = trustedConfig(manual);
+    if (!url) throw new Error("请填写官方公开的数据地址（Config.sgs）");
+    return [{ url, key: sourceKey(url), fallback: false }];
+  }
+  const detected = optional(() => discoverURL(page));
+  const sources = [];
+  // Never copy channel parameters or page credentials to a backup URL.
+  for (const url of [detected, DEFAULT_URL, DEFAULT_URL.replace("/10/", "/x/")]) {
+    if (!url) continue;
+    const key = sourceKey(url);
+    if (!sources.some(source => source.key === key))
+      sources.push({ url, key, fallback: url !== detected });
+  }
+  return sources;
 }
 
 function redact(value) {

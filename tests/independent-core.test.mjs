@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { IDBFactory } from "fake-indexeddb";
 import { DATABASE_NAME, Store } from "../src/storage.mjs";
 import {
+  configCandidates,
   discoverConfig,
   diagnostics,
   trustedConfig,
@@ -16,6 +17,57 @@ import { packSnapshot, unpackSnapshot } from "../src/archive.mjs";
 
 const url = "https://web.sanguosha.com/10/pc/res/config/Config.sgs";
 const page = (href, extra = {}) => ({ location: new URL(href), ...extra });
+
+test("自动保底排除自身请求，失败页不携带参数，手填地址只试指定来源", () => {
+  const alt = url.replace("/10/", "/x/");
+  const source = "https://game.4399iw2.com/yxxsgs/res/config/Config.sgs";
+  const w = page("https://web.sanguosha.com/x/pc/?private=1", {
+    performance: { getEntriesByType: () => [
+      { name: source + "?version=3" }, { name: url + "?_yjcm_stargazer=123" },
+    ] },
+  });
+  const choices = configCandidates(w);
+  assert.deepEqual(choices.map(s => s.url), [source + "?version=3", url, alt]);
+  assert.deepEqual(choices.map(s => s.key), [source, url, alt]);
+  assert.deepEqual(choices.map(s => s.fallback), [false, true, true]);
+  assert.deepEqual(configCandidates(w, alt), [{ url: alt, key: alt, fallback: false }]);
+  assert.throws(() => configCandidates(w, "https://example.test/res/config/Config.sgs"));
+  assert.deepEqual(configCandidates(page(w.location)).map(s => s.url), [alt, url]);
+  const missing = configCandidates(page(w.location, { staticRoot: "https://example.test/" }));
+  assert.deepEqual(missing.map(s => s.url), [url, alt]);
+  assert.ok(missing.every(s => s.fallback));
+  for (const [first, second] of [[url, alt], [alt, url]]) {
+    const versioned = first + "?v=123";
+    const paths = configCandidates(page(w.location, { configCustomUrl: versioned }));
+    assert.deepEqual(paths.map(s => s.url), [versioned, second]);
+    assert.deepEqual(paths.map(s => s.fallback), [false, true]);
+  }
+});
+
+test("同源 fetch 被拦时只重试一次匿名 GM，取消与跳转不重试", async () => {
+  const origin = new URL(url).origin;
+  const requests = [];
+  const gm = opts => {
+    requests.push(opts);
+    opts.onload({status: 200, response: new Uint8Array([80, 75]).buffer, finalUrl: opts.url});
+  };
+  const fetcher = async (_, options) => {
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.redirect, "error");
+    throw new TypeError("Failed to fetch");
+  };
+  const get = configFetcher({ origin, fetcher, gm });
+  assert.equal((await get(url)).status, 200);
+  assert.equal(requests[0].anonymous, true);
+  assert.equal(requests[0].redirect, "error");
+  assert.equal(requests[0].url, url);
+  await assert.rejects(get(url, { signal: AbortSignal.abort() }), /取消/);
+  const other = { url: url.replace("/10/", "/x/") };
+  await assert.rejects(configFetcher({origin, fetcher: async () => other, gm})(url), /响应地址/);
+  assert.equal(requests.length, 1);
+  await assert.rejects(configFetcher({origin, fetcher})(url), /无法连接/);
+  await assert.rejects(configFetcher({gm: o => o.onload({ status: 200, finalUrl: other.url })})(url), /响应地址/);
+});
 
 test("WeGame 官方入口回退、观测与显式资源优先、非法页面和根拒绝", () => {
   const href = "https://web.sanguosha.com/10/pc/index.php?token=test#private";

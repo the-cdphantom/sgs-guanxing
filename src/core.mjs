@@ -539,6 +539,7 @@ export function buildReport(
       r,
     ]),
   );
+  let hasSchedule = false;
   const entries = [],
     limit = period.nextEnd ?? now;
   for (const t of tableRows(current.tables))
@@ -549,8 +550,6 @@ export function buildReport(
         range.start === null ||
         range.end === null ||
         range.end < range.start ||
-        range.start > limit ||
-        range.end < now ||
         range.end - range.start > 31 * 86400000 ||
         // Exclude month-long schedules without dropping short overlapping events.
         (range.end - range.start >= 27 * 86400000 &&
@@ -570,6 +569,8 @@ export function buildReport(
         )
       )
         continue;
+      hasSchedule = true;
+      if (range.start > limit || range.end < now) continue;
       const clientGroup = (
         maps.clientGroups.get(String(row.TaskClientType)) || []
       ).find((g) => {
@@ -711,6 +712,7 @@ export function buildReport(
     previousAt: previous?.capturedAt || null,
     notice: NOTICE,
     reportVersion: 3,
+    hasSchedule,
     period,
     officialWarning,
     officialFetchedAt: official?.fetchedAt,
@@ -736,7 +738,7 @@ export function reportMarkdown(r) {
     r.notice,
     "",
     `检测时间：${chinaTime(Date.parse(r.generatedAt))}（北京时间）`,
-    `来源：${r.source}`,
+    `来源：${r.configFallback ? "官网保底配置 " : ""}${r.source}`,
     `快照 SHA-256：${r.hash}`,
     "",
     r.baseline

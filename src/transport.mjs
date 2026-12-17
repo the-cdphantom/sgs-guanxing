@@ -8,14 +8,25 @@ async function publicFetch(
   { fetcher, gm, origin, signal, allows, type, limit, timeout },
 ) {
   if (!allows(url)) throw new Error("公开资源地址不受支持");
+  if (signal?.aborted) throw new Error("公开资源下载已取消");
+  const validResponse = (value) => !value || (allows(value) &&
+    (type !== "arraybuffer" || trustedConfig(value) === trustedConfig(url)));
   if (!gm || new URL(url).origin === origin) {
-    const response = await fetcher(url, {
-      credentials: "omit",
-      redirect: "error",
-      cache: "no-store",
-      signal,
-    });
-    if (response.url && !allows(response.url))
+    let response;
+    try {
+      response = await fetcher(url, {
+        credentials: "omit",
+        redirect: "error",
+        cache: "no-store",
+        signal,
+      });
+    } catch {
+      if (signal?.aborted) throw new Error("公开资源下载已取消或超时");
+      if (!gm || type !== "arraybuffer") throw new Error("无法连接公开资源");
+      // No origin here: retry once via the anonymous extension transport.
+      return publicFetch(url, { gm, signal, allows, type, limit, timeout });
+    }
+    if (response.redirected || !validResponse(response.url))
       throw new Error("公开资源响应地址不受支持");
     if (response.ok && !response.body)
       throw new Error("公开资源未返回内容（HTTP " + response.status + "）");
@@ -48,7 +59,7 @@ async function publicFetch(
         timeout,
         onload(response) {
           try {
-            if (response.finalUrl && !allows(response.finalUrl))
+            if (!validResponse(response.finalUrl))
               throw new Error("公开资源响应地址不受支持");
             if (response.status < 200 || response.status >= 300)
               throw new Error("公开资源 HTTP " + response.status);

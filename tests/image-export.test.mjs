@@ -96,6 +96,12 @@ test("图片隐藏配置来源，保留奖励数量、自选、奖池范围、�
   assert.doesNotMatch(cells.join("\n"), /来源：|TaskConfig\.sgs|TaskConf/);
   assert.match(imageNotes(report, "upcoming").join("\n"), /下期候选.*正式公告/);
   assert.match(imageNotes(report, "ongoing").join("\n"), /官网更新失败/);
+  for (const scope of ["ongoing", "upcoming"]) {
+    assert.doesNotMatch(imageNotes(report, scope).join("\n"), /保底配置/);
+    const notes = imageNotes({ ...report, configFallback: true, source: "https://web.sanguosha.com/?token=x" }, scope);
+    assert.ok(notes.includes("本次使用官网保底配置"));
+    assert.doesNotMatch(notes.join("\n"), /token|web\.sanguosha/);
+  }
 });
 
 test("长表分页逐行保留；单条超长奖励跨页无遗漏并重复表头", () => {

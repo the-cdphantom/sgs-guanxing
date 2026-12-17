@@ -55,6 +55,7 @@ const gameURL = gameFrameURL + "?source=fixture";
 const channelURL = "https://web.sanguosha.com/10/pc/4399_index.php?source=fixture";
 const noJit = process.env.STARGAZER_JITLESS === "1";
 const configURL = "https://web.sanguosha.com/10/pc/res/config/Config.sgs";
+const requests = [];
 const generals = Array.from({ length: 70 }, (_, index) => ({
   GeneralID: index + 1,
   GeneralName: "武将" + (index + 1),
@@ -205,7 +206,10 @@ async function runBrowserChecks() {
     }
     const url = new URL(request.url);
     const isPage = [gameURL, gameFrameURL, channelURL].includes(request.url);
-    if (!isPage && url.origin + url.pathname !== configURL) {
+    const fixture = url.pathname.split("/")[1];
+    if (url.pathname.endsWith("/Config.sgs")) requests.push(fixture);
+    const invalid = { html: "<html>登录页</html>", broken: "PKbad-zip" }[fixture];
+    if (!isPage && !invalid && url.origin + url.pathname !== configURL) {
       void send("Fetch.failRequest", {
         requestId,
         errorReason: "BlockedByClient",
@@ -233,7 +237,7 @@ async function runBrowserChecks() {
         ? Buffer.from(
             "<!doctype html><meta charset=utf-8><body><iframe hidden></iframe></body>",
           ).toString("base64")
-        : archive,
+        : invalid ? Buffer.from(invalid).toString("base64") : archive,
     }).catch((error) => {
       interceptError = error;
     });
@@ -446,7 +450,8 @@ async function runBrowserChecks() {
     };
   })()`);
   await delay(350);
-  await evaluate("window.injectDraw()");
+  requests.length = 0;
+  await evaluate("window.configCustomUrl = '/broken/'; window.injectDraw()");
   const recordedDraw = await waitFor(() => evaluate(`new Promise((resolve, reject) => {
     const opening = indexedDB.open("yjcm-stargazer-draw-ledger-v1");
     opening.onerror = () => reject(opening.error);
@@ -467,10 +472,25 @@ async function runBrowserChecks() {
   assert.equal(recordedDraw.batches.length, 1);
   assert.equal(recordedDraw.batches[0].items[0].name, "测试道具");
   assert.deepEqual([recordedDraw.batches[0].firstDraw, recordedDraw.batches[0].lastDraw], [1, 10]);
-  console.log("抽卡账本：无基线时从配置包读出道具名，保存十连、匹配池期、合并重复通知。");
+  assert.deepEqual(requests, ["broken", "10"]);
+  await evaluate("delete window.configCustomUrl");
+  console.log("抽卡账本：无基线时主源 ZIP 损坏，官网保底读出道具名，保存十连、匹配池期、合并重复通知。");
 
   await evaluate("ui.click('[data-act=scan]')");
   await waitFor(() => evaluate("ui.status().includes('检测完成')"), "scan");
+  for (const source of ["untrusted", "blocked", "html", "broken"]) {
+    const path = source === "untrusted" ? "https://example.test/" : "/" + source + "/";
+    requests.length = 0;
+    await evaluate(`window.configCustomUrl = "${path}"; ui.click('[data-act=scan]')`);
+    await waitFor(() => requests.length && evaluate(`ui.status().includes("检测完成") &&
+      ui.status().includes("官网保底配置") &&
+      !document.querySelector("#yjcm-stargazer-root").shadowRoot.querySelector("[data-act=scan]").disabled`), source);
+    assert.deepEqual(requests, source === "untrusted" ? ["10"] : [source, "10"]);
+    assert.ok(await evaluate(`document.querySelector("#yjcm-stargazer-root").shadowRoot.querySelector(".summary")
+      .textContent.includes("官网保底配置 ${configURL}")`));
+  }
+  await evaluate("delete window.configCustomUrl");
+  console.log("无法识别、请求被拦、返回网页、损坏 ZIP 时均改用官网保底配置，显示实际来源。");
   for (const [scope, label] of [["ongoing", "跨期测试任务"], ["upcoming", "预告测试任务"]]) {
     await evaluate("ui.navigate(" + JSON.stringify(scope) + ")");
     const found = await evaluate(`(() => {
