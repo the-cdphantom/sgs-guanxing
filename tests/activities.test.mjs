@@ -71,7 +71,7 @@ test("列表先当期后下期，忽略过期、损坏、站外和重复链接�
     link(3, "12.31-12.32") + link(4, titles[1]).replace("/news", "https://example.org/news") + "</div>";
   const parse = h => new JSDOM(h).window.document;
   const read = async (fail, cache) => {
-    const hits = [];
+    const hits = [], rankPeriods = [];
     const o = await fetchOfficial(parse, async url => {
       if (url.endsWith("/activity")) return list;
       const id = Number(url.match(/_(\d+)\.html$/)[1]);
@@ -79,7 +79,9 @@ test("列表先当期后下期，忽略过期、损坏、站外和重复链接�
       if (id === fail) throw new Error("blocked");
       if (id === 2) return "<html>unavailable</html>";
       return `<div class="press-title"><p>${titles[id]} 活动</p></div><div class="press-content"><p>一、活动</p></div>`;
-    }, clock, cache);
+    }, clock, cache, periods => rankPeriods.push(...periods));
+    assert.equal(rankPeriods.filter(row => row.end < clock).length, 4);
+    assert.deepEqual(o.rankPeriods, rankPeriods);
     assert.deepEqual(hits.sort(), [0, 1, 2]);
     assert.equal(o.partial, true);
     return o;

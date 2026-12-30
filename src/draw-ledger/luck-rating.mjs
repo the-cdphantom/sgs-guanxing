@@ -1,3 +1,4 @@
+import { RANK_CATEGORIES, shareRankSummary, signedScore } from "../rank-ledger/periods.mjs";
 import { FAMILIES } from "./catalog.mjs";
 import { isGeneralRecruitPool } from "./special-stats.mjs";
 
@@ -25,7 +26,6 @@ const TIER_ORDER = Object.freeze(["S", "A", "B", "C", "D", "E"]);
 const OFFICIAL_RATES = Object.freeze({
   recruit: Object.freeze({
     rate: 0.005,
-    defaultPity: 120,
     unhitHighDraws: 60,
     unit: "抽",
   }),
@@ -165,7 +165,6 @@ export function normalizeShareOptions(options = {}) {
     theme,
     customName: normalizeShareName(options?.customName),
     hideDetails: options?.hideDetails !== false,
-    showBasis: options?.showBasis !== false,
     showDate: Boolean(options?.showDate),
   };
 }
@@ -221,11 +220,6 @@ function chinaDateText(ms) {
   return date.toISOString().slice(0, 10);
 }
 
-function chinaMonthText(ms) {
-  const day = chinaDateText(ms);
-  return day ? day.slice(0, 7) : "";
-}
-
 function poolPeriodLabel(pool) {
   if (pool?.month) return `按月 · ${pool.month}`;
   if (pool?.periodStart != null && pool?.periodEnd != null) {
@@ -259,6 +253,10 @@ function formatPercent(prob) {
 }
 
 function resolveTierMeta(tier, titlePack) {
+  if (tier === "unknown-pity") {
+    const title = { title: "保底待核实", seal: "待核", quote: "此池保底档位未知，暂不判断是否达到保底。" };
+    return { tier, meterIndex: null, ...title, titles: { classic: title, empire: title } };
+  }
   const classic = TITLE_PACKS.classic.tiers[tier] || TITLE_PACKS.classic.tiers.C;
   const empire = TITLE_PACKS.empire.tiers[tier] || TITLE_PACKS.empire.tiers.C;
   const active = titlePack === "empire" ? empire : classic;
@@ -297,20 +295,9 @@ export function canShareSinglePool(pool) {
     };
   }
   const category = sharePoolCategory(pool);
-  if (!SHAREABLE_SET.has(category)) {
-    const labelMap = {
-      "general-recruit": "武将／将星招募只统计转换将符，不做单池欧非定级",
-      "resource-box": "三国资源宝箱无统一官方概率表，不做单池欧非定级",
-      wheel: "转盘／夺宝各期概率不统一，暂不支持单池欧非定级",
-      pending: "待归期记录尚未确认所属活动期规则，暂不支持单池欧非定级",
-      other: "该类活动暂无统一官方概率，暂不支持单池欧非定级",
-    };
-    const prefix = labelMap[category] || "该池暂不支持单池欧非定级";
-    return {
-      eligible: false,
-      category,
-      reason: `${prefix}；可使用「导出本期活动抽卡总结」一起导出。`,
-    };
+  if (!isActivityPool(pool) || !SHAREABLE_SET.has(category)) {
+    return { eligible:false, category, reason:isActivityPool(pool)
+      ? "该池可在本期活动总结中分享。" : "请选择已归期的限时活动池。" };
   }
   if (
     category === "skin" &&
@@ -448,9 +435,9 @@ function evaluateTenPullBoundary(hit, rate, pityThreshold = null, unit = "抽") 
 }
 
 function resolveRecruitPity(pool, options) {
-  const candidate = Number(options?.pityThreshold ?? pool?.pityThreshold);
+  const candidate = Number(pool?.pityThreshold ?? options?.pityThreshold);
   if (candidate === 100 || candidate === 120) return candidate;
-  return OFFICIAL_RATES.recruit.defaultPity;
+  return null;
 }
 
 function rateRecruit(pool, batches, keyHits, opts, rawOptions) {
@@ -474,7 +461,9 @@ function rateRecruit(pool, batches, keyHits, opts, rawOptions) {
     conservativeDraw = first.lastDraw;
     prob = cumulativeProbability(conservativeDraw, cfg.rate);
     tenPull = evaluateTenPullBoundary(first, cfg.rate, pity, "抽");
-    if (conservativeDraw >= pity) {
+    if (!pity && conservativeDraw >= 100) {
+      tier = "unknown-pity";
+    } else if (pity && conservativeDraw >= pity) {
       tier = "D";
       badges.unshift({
         id: "pity-hit",
@@ -486,11 +475,7 @@ function rateRecruit(pool, batches, keyHits, opts, rawOptions) {
       if (first.exact && conservativeDraw === pity - 1) {
         badges.push({ id: "one-short", text: "极限差一抽", style: "crimson" });
       }
-      badges.push({
-        id: "prob-badge",
-        text: `理论概率约 ${formatPercent(prob)}`,
-        style: "gold",
-      });
+
     }
     const saved = Math.max(0, pity - conservativeDraw);
     stats = [
@@ -504,8 +489,8 @@ function rateRecruit(pool, batches, keyHits, opts, rawOptions) {
       },
       {
         label: "对比保底",
-        value: saved > 0 ? `省 ${saved} 抽` : "已达保底线",
-        sub: `按 ${pity} 抽保底参考`,
+        value: !pity ? "待核实" : saved > 0 ? `省 ${saved} 抽` : "已达保底线",
+        sub: pity ? `按 ${pity} 抽保底参考` : "保底档位未知",
       },
     ];
   } else if (totalDraws < LOW_SAMPLE_THRESHOLD) {
@@ -513,19 +498,18 @@ function rateRecruit(pool, batches, keyHits, opts, rawOptions) {
     stats = [
       { label: "累计抽数", value: `${totalDraws} 抽`, sub: "样本较少暂不定级" },
       { label: "主推命中", value: "0 次", sub: "暂未出货" },
-      { label: "保底参考", value: `${pity} 抽`, sub: "累计自选档位" },
+      { label: "保底参考", value: pity ? `${pity} 抽` : "待核实", sub: "累计自选档位" },
     ];
-  } else if (totalDraws >= pity) {
+  } else if (pity && totalDraws >= pity) {
     tier = "D";
-    const pityShare = 1 - cumulativeProbability(pity - 1, cfg.rate);
     badges.unshift({
       id: "pity-full",
-      text: `满 ${pity} 抽保底档 · 约 ${formatPercent(pityShare)} 玩家同路`,
+      text: `满 ${pity} 抽保底档`,
       style: "slate",
     });
     stats = [
       { label: "累计抽数", value: `${totalDraws} 抽`, sub: "已达保底线" },
-      { label: "出货方式", value: "保底自选", sub: `满 ${pity} 抽可自选` },
+      { label: "保底参考", value: `已记录 ${pity} 抽以上`, sub: "未记录累计领奖" },
       { label: "提前命中", value: "0 次", sub: `前 ${pity - 1} 抽未自然出` },
     ];
   } else if (totalDraws >= cfg.unhitHighDraws) {
@@ -539,19 +523,19 @@ function rateRecruit(pool, batches, keyHits, opts, rawOptions) {
     stats = [
       { label: "累计抽数", value: `${totalDraws} 抽`, sub: "本机记录总数" },
       { label: "主推命中", value: "0 次", sub: "暂未出货" },
-      { label: "距保底线", value: `差 ${pity - totalDraws} 抽`, sub: `按 ${pity} 抽保底参考` },
+      { label: "距保底线", value: pity ? `差 ${pity - totalDraws} 抽` : "待核实", sub: pity ? `按 ${pity} 抽保底参考` : "保底档位未知" },
     ];
   } else {
     tier = "C";
     stats = [
       { label: "累计抽数", value: `${totalDraws} 抽`, sub: "正常试水区间" },
       { label: "主推命中", value: "0 次", sub: "暂未出货" },
-      { label: "距保底线", value: `差 ${pity - totalDraws} 抽`, sub: `按 ${pity} 抽保底参考` },
+      { label: "距保底线", value: pity ? `差 ${pity - totalDraws} 抽` : "待核实", sub: pity ? `按 ${pity} 抽保底参考` : "保底档位未知" },
     ];
   }
 
   return {
-    tier,
+    tier: !pity && !mainHits.length && totalDraws >= 100 ? "unknown-pity" : tier,
     badges,
     stats,
     mainHits,
@@ -564,7 +548,7 @@ function rateRecruit(pool, batches, keyHits, opts, rawOptions) {
       tenPullBoundaryCrossed: tenPull.crossed,
       tenPullNote: tenPull.note,
     },
-    basis: `官网概率依据：招贤纳士单抽主推武将 0.50%，常见累计 100／120 抽可自选保底（本卡按 ${pity} 抽参考）。仅按本机记录与官方理论概率测算，不代表全服排名。`,
+    pityThreshold: pity,
   };
 }
 
@@ -597,11 +581,7 @@ function rateSkin(pool, batches, keyHits, opts, rawOptions) {
       badges.unshift({ id: "skin-pity", text: "触发故人保底", style: "slate" });
     } else {
       tier = tierFromCumulative(prob);
-      badges.push({
-        id: "prob-badge",
-        text: `基础理论概率约 ${formatPercent(prob)}`,
-        style: "gold",
-      });
+
     }
     stats = [
       { label: "累计寻觅", value: `${totalDraws} 抽`, sub: "本机记录总数" },
@@ -623,7 +603,7 @@ function rateSkin(pool, batches, keyHits, opts, rawOptions) {
     stats = [
       { label: "累计寻觅", value: `${totalDraws} 抽`, sub: "样本较少暂不定级" },
       { label: "主奖命中", value: "0 次", sub: "暂未出大奖" },
-      { label: "基础概率", value: "0.40%", sub: "相知翻倍 · 故人必出" },
+
     ];
   } else if (totalDraws >= cfg.unhitHighDraws) {
     tier = "E";
@@ -636,14 +616,14 @@ function rateSkin(pool, batches, keyHits, opts, rawOptions) {
     stats = [
       { label: "累计寻觅", value: `${totalDraws} 抽`, sub: "本机记录总数" },
       { label: "主奖命中", value: "0 次", sub: "暂未出大奖" },
-      { label: "基础理论", value: `约 ${formatPercent(prob)}`, sub: "按基础 0.40% 估算" },
+
     ];
   } else {
     tier = "C";
     stats = [
       { label: "累计寻觅", value: `${totalDraws} 抽`, sub: "正常寻觅区间" },
       { label: "主奖命中", value: "0 次", sub: "暂未出大奖" },
-      { label: "基础概率", value: "0.40%", sub: "相知翻倍 · 故人必出" },
+
     ];
   }
 
@@ -661,8 +641,6 @@ function rateSkin(pool, batches, keyHits, opts, rawOptions) {
       tenPullBoundaryCrossed: tenPull.crossed,
       tenPullNote: tenPull.note,
     },
-    basis:
-      "官网概率依据：锦绣大奖基础单抽概率 0.40%，好感度达「相知」翻倍至 0.80%，达「故人」下次必出（具体好感度档位以当期规则为准）。本卡按基础概率与本机记录测算，不代表全服排名。",
   };
 }
 
@@ -700,11 +678,7 @@ function ratePray(pool, batches, keyHits, opts, rawOptions) {
     prob = cumulativeProbability(conservativeDraw, cfg.rate);
     tenPull = evaluateTenPullBoundary(first, cfg.rate, null, "抽");
     tier = tierFromCumulative(prob);
-    badges.push({
-      id: "prob-badge",
-      text: `理论概率约 ${formatPercent(prob)}`,
-      style: "gold",
-    });
+
     stats = [
       { label: "累计抽数", value: `${totalDraws} 抽`, sub: "本机记录总数" },
       {
@@ -775,8 +749,6 @@ function ratePray(pool, batches, keyHits, opts, rawOptions) {
       tenPullBoundaryCrossed: tenPull.crossed,
       tenPullNote: tenPull.note,
     },
-    basis:
-      "官网概率依据：祈福武将公示概率 0.10%（无低抽数直接硬保底）。单条 200／300 同心结单独点亮「同心暴击」徽章，不混算为出武将。仅按本机记录与理论概率测算，不代表全服排名。",
   };
 }
 
@@ -836,7 +808,7 @@ function rateJadeBox(pool, batches, keyHits, opts, rawOptions) {
     tier = tierFromCumulative(prob);
     badges.push({
       id: "jade-direct",
-      text: `整玉理论概率约 ${formatPercent(prob)}`,
+      text: "整玉直出",
       style: "gold",
     });
   } else if (totalBoxes < LOW_SAMPLE_THRESHOLD) {
@@ -863,7 +835,7 @@ function rateJadeBox(pool, batches, keyHits, opts, rawOptions) {
       tier = "B";
       badges.push({
         id: "jade-frag-rich",
-        text: "碎片产出高于期望",
+        text: "碎片丰收",
         style: "gold",
       });
     } else {
@@ -881,7 +853,6 @@ function rateJadeBox(pool, batches, keyHits, opts, rawOptions) {
     {
       label: "宝玉碎片",
       value: `${fragmentQty} 碎片`,
-      sub: `理论约 ${(totalBoxes * cfg.fragmentExpectedPerBox).toFixed(1)} 碎片`,
     },
   ];
 
@@ -903,8 +874,6 @@ function rateJadeBox(pool, batches, keyHits, opts, rawOptions) {
       tenPullBoundaryCrossed: tenPull.crossed,
       tenPullNote: tenPull.note,
     },
-    basis:
-      "官网概率依据（以武庙礼盒口径为例）：全武将合计 0.042%，随机完整传世宝玉合计 0.099%，宝玉碎片合计 1.160%（期望约 0.0196 碎片/盒）。每 50 盒累计赠送的宝玉不计入随机爆率，仅按本机记录测算。",
   };
 }
 
@@ -998,7 +967,8 @@ export function rateSinglePool(detail, options = {}) {
     hits: formattedHits,
     extraHits: formattedExtraHits,
     probability: evaluated.probability,
-    basis: evaluated.basis,
+    ...(check.category === "recruit" ? { pityThreshold: evaluated.pityThreshold } : {}),
+
     options: opts,
     theme: opts.theme,
     titlePack: opts.titlePack,
@@ -1008,82 +978,32 @@ export function rateSinglePool(detail, options = {}) {
   };
 }
 
-function poolMatchesPeriod(pool, target) {
-  if (!pool) return false;
-  if (target.kind === "all") return true;
-  if (target.kind === "month") {
-    if (pool.month) return pool.month === target.month;
-    if (pool.periodStart != null) return chinaMonthText(pool.periodStart) === target.month;
-    if (pool.pendingDay) return pool.pendingDay.slice(0, 7) === target.month;
-    if (pool.lastAt != null) return chinaMonthText(pool.lastAt) === target.month;
-    return false;
-  }
-  if (target.kind === "period") {
-    if (pool.periodStart == null || pool.periodEnd == null) return false;
-    return pool.periodStart <= target.end && pool.periodEnd >= target.start;
-  }
-  return false;
-}
-
-function parsePeriodKey(periodKey) {
-  if (!periodKey || periodKey === "all") return { kind: "all" };
-  if (periodKey.startsWith("month:")) {
-    return { kind: "month", month: periodKey.slice(6) };
-  }
-  if (periodKey.startsWith("period:")) {
-    const parts = periodKey.slice(7).split(":");
-    const start = Number(parts[0]);
-    const end = Number(parts[1]);
-    if (Number.isFinite(start) && Number.isFinite(end)) {
-      return { kind: "period", start, end };
-    }
-  }
-  return { kind: "all" };
+export function isActivityPool(pool) {
+  if (!pool || pool.month || pool.pendingDay || pool.family === "pending" || /^(month|pending)(:|$)/.test(pool.key) ||
+      ["general-recruit", "resource-box", "pending", "month"].includes(sharePoolCategory(pool)) ||
+      ["general-recruit", "resource-box", "pending", "month"].includes(pool.category)) return false;
+  return Number.isSafeInteger(pool.periodStart) && Number.isSafeInteger(pool.periodEnd) &&
+    pool.periodStart > 0 && pool.periodEnd >= pool.periodStart && pool.totalDraws !== 0;
 }
 
 export function selectPoolsForPeriod(pools, periodKey) {
-  const list = Array.isArray(pools) ? pools : [];
-  const target = parsePeriodKey(periodKey);
-  return list
-    .filter((pool) => poolMatchesPeriod(pool, target))
-    .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0) || String(a.key).localeCompare(String(b.key)));
+  const match = /^period:(\d+):(\d+)$/.exec(periodKey);
+  if (!match || +match[1] > +match[2]) return [];
+  return (Array.isArray(pools) ? pools : [])
+    .filter(p => isActivityPool(p) && p.periodStart <= +match[2] && p.periodEnd >= +match[1])
+    .sort((a,b) => (b.lastAt || 0) - (a.lastAt || 0) || String(a.key).localeCompare(String(b.key)));
 }
 
 export function listActivityPeriods(pools) {
-  const list = Array.isArray(pools) ? pools : [];
+  const list = Array.isArray(pools) ? pools.filter(isActivityPool) : [];
   const exactPeriods = new Map();
-  const months = new Map();
 
-  for (const pool of list) {
-    if (!pool) continue;
-    if (pool.periodStart != null && pool.periodEnd != null) {
-      const pKey = `period:${pool.periodStart}:${pool.periodEnd}`;
-      if (!exactPeriods.has(pKey)) {
-        exactPeriods.set(pKey, {
-          key: pKey,
-          kind: "period",
-          start: pool.periodStart,
-          end: pool.periodEnd,
-          month: chinaMonthText(pool.periodStart),
-          label: `${chinaDateText(pool.periodStart)} — ${chinaDateText(pool.periodEnd)}`,
-        });
-      }
-    }
-    const month =
-      pool.month ||
-      (pool.periodStart != null ? chinaMonthText(pool.periodStart) : "") ||
-      (pool.pendingDay ? pool.pendingDay.slice(0, 7) : "") ||
-      (pool.lastAt != null ? chinaMonthText(pool.lastAt) : "");
-    if (month && !months.has(month)) {
-      months.set(month, {
-        key: `month:${month}`,
-        kind: "month",
-        start: Date.parse(`${month}-01T00:00:00Z`),
-        end: Date.parse(`${month}-01T00:00:00Z`),
-        month,
-        label: `${month} 全月活动总结`,
-      });
-    }
+  for (const { periodStart: start, periodEnd: end } of list) {
+    const key = "period:" + start + ":" + end;
+    exactPeriods.set(key, {
+      key, kind: "period", start, end,
+      label: chinaDateText(start) + " — " + chinaDateText(end),
+    });
   }
 
   const enrich = (entry) => {
@@ -1101,12 +1021,22 @@ export function listActivityPeriods(pools) {
     .filter((e) => e.poolCount > 0)
     .sort((a, b) => b.start - a.start || b.end - a.end);
 
-  const monthItems = [...months.values()]
-    .map(enrich)
-    .filter((e) => e.poolCount > 0)
-    .sort((a, b) => b.month.localeCompare(a.month));
+  return periodItems;
+}
 
-  return [...periodItems, ...monthItems];
+export function periodShareChoices(details, options = {}) {
+  return details.filter(d => isActivityPool(d?.pool)).flatMap(d => {
+    const count = positiveTotalDraws(d.pool, d.batches);
+    if (!count) return [];
+    const rated = rateSinglePool(d, options);
+    const shallow = rated.tier === "low-sample" || (!rated.eligible && count < LOW_SAMPLE_THRESHOLD && !d.keyHits?.length);
+    return [{
+      key: d.pool.key, name: poolDisplayName(d.pool), count,
+      unit: unitForCategory(sharePoolCategory(d.pool)), shallow,
+      label: shallow ? "浅尝" : !rated.eligible ? "实录" :
+        rated.meterIndex == null ? rated.title : rated.tier + " 阶",
+    }];
+  });
 }
 
 function summarizeFactualPool(detail, category) {
@@ -1123,57 +1053,6 @@ function summarizeFactualPool(detail, category) {
     totalDraws,
   };
 
-  if (category === "general-recruit") {
-    const stats = detail.recruitStats || {
-      draws: totalDraws,
-      convertedTokens: 0,
-      tokensPerDraw: null,
-    };
-    const avgText =
-      stats.tokensPerDraw == null ? "—" : stats.tokensPerDraw.toFixed(2);
-    return {
-      ...base,
-      cardTag: "将符收成卡",
-      summaryLine: `${stats.draws} 抽 · 转换将符 ${stats.convertedTokens} · 均 ${avgText} 符/抽`,
-      note: "仅统计重复武将转换所得将符，不做欧非概率定级。",
-      recruitStats: stats,
-    };
-  }
-
-  if (category === "resource-box") {
-    const stats = detail.resourceBoxStats || {
-      opened: totalDraws,
-      sample: 0,
-      excluded: totalDraws,
-      items: [],
-    };
-    const topItems = (stats.items || [])
-      .filter((item) => item.hits > 0 || item.quantity > 0)
-      .slice(0, 3)
-      .map((item) => ({
-        id: item.id,
-        name: item.name,
-        quantity: item.quantity,
-        hits: item.hits,
-        rateText: item.rate == null ? "样本不足" : formatPercent(item.rate),
-      }));
-    const topText = topItems.length
-      ? topItems.map((i) => `${i.name} ${i.rateText}`).join(" · ")
-      : "暂无可核验样本";
-    return {
-      ...base,
-      cardTag: "开箱实测卡",
-      summaryLine: `共开 ${stats.opened} 箱 · ${topText}`,
-      note: "官网无统一公开概率表，仅展示本机实际开箱统计。",
-      resourceBoxStats: {
-        opened: stats.opened,
-        sample: stats.sample,
-        excluded: stats.excluded,
-        topItems,
-      },
-    };
-  }
-
   const hits = Array.isArray(detail.keyHits) ? detail.keyHits : [];
   const hitNames = hits.slice(0, 3).map((h) => `${h.name}×${h.quantity}`);
   return {
@@ -1182,7 +1061,7 @@ function summarizeFactualPool(detail, category) {
     summaryLine: hitNames.length
       ? `共 ${totalDraws} ${unit} · 关键出货：${hitNames.join("、")}`
       : `共 ${totalDraws} ${unit} · 暂无关键出货`,
-    note: "该池暂无统一官方概率口径，仅作战绩留念。",
+
     keyHits: hits.map((h) => ({
       id: h.id,
       name: h.name,
@@ -1197,15 +1076,28 @@ function buildPeriodTextSummary(summary) {
   const header = summary.customName
     ? `【${summary.customName} · 观星问计本期活动抽卡总结】`
     : "【观星问计 · 本期活动抽卡总结】";
-  lines.push(header);
+  lines.push(summary.totals.poolCount ? header : header.replace("本期活动抽卡总结","本期帅点记录"));
   lines.push(`活动期：${summary.periodLabel}`);
-  lines.push(
-    `总览：共 ${summary.totals.poolCount} 个活动池（抽奖 ${summary.totals.drawCount} 抽、宝玉盒子 ${summary.totals.jadeBoxCount} 盒、资源宝箱 ${summary.totals.resourceBoxCount} 箱）`,
+  if (summary.totals.poolCount) lines.push(
+    `总览：共 ${summary.totals.poolCount} 个活动池（抽奖 ${summary.totals.drawCount} 抽、宝玉盒子 ${summary.totals.jadeBoxCount} 盒）`,
   );
+
+  if (summary.rankSummary) {
+    const rank = summary.rankSummary;
+    lines.push("");
+    lines.push("帅点记录：" + rank.firstScore + " → " + rank.latestScore +
+      "｜" + (rank.net === null ? "变化待观测" : "净变化 " + signedScore(rank.net)) + "｜" + rank.coverage);
+    if (rank.crossPeriod)
+      lines.push("跨期未定位：" + signedScore(rank.crossPeriod.change));
+    lines.push("观测日期：" + chinaDateText(rank.firstAt) + " — " + chinaDateText(rank.lastAt));
+    if (rank.sessionGap) lines.push("存在登录会话间隔。");
+    if (rank.categories.length)
+      lines.push("来源变化：" + rank.categories.map(row => RANK_CATEGORIES[row.type - 1] + " " + signedScore(row.change)).join("、"));
+  }
 
   if (summary.ratedPools.length > 0) {
     lines.push("");
-    lines.push("一、官方概率欧非定级池：");
+    lines.push("活动池战绩：");
     for (const item of summary.ratedPools) {
       const hitDesc =
         item.hits.length > 0
@@ -1215,14 +1107,14 @@ function buildPeriodTextSummary(summary) {
         ? ` [${item.badges.map((b) => b.text).join(" / ")}]`
         : "";
       lines.push(
-        `- ${item.poolName}：${item.totalDraws} ${item.unit}｜称号「${item.title}」${badgeDesc}｜${hitDesc}`,
+        `- ${item.poolName}${item.category === "recruit" ? `（${item.pityThreshold ? item.pityThreshold + " 抽保底" : "保底待核实"}）` : ""}：${item.totalDraws} ${item.unit}｜称号「${item.title}」${badgeDesc}｜${hitDesc}`,
       );
     }
   }
 
   if (summary.factualPools.length > 0) {
     lines.push("");
-    lines.push("二、其他活动统计：");
+    lines.push("其他活动统计：");
     for (const item of summary.factualPools) {
       lines.push(`- ${item.poolName}（${item.cardTag}）：${item.summaryLine}`);
     }
@@ -1235,8 +1127,10 @@ function buildPeriodTextSummary(summary) {
 
 export function buildPeriodDrawSummary(poolDetails, options = {}) {
   const opts = normalizeShareOptions(options);
+  const selected = options?.selectedPoolKeys == null ? null : new Set(options.selectedPoolKeys);
   const details = Array.isArray(poolDetails)
-    ? poolDetails.filter((d) => d?.pool)
+    ? poolDetails.filter(d => isActivityPool(d?.pool) && positiveTotalDraws(d.pool,d.batches)>0 &&
+        (!selected || selected.has(d.pool.key)))
     : [];
 
   const ratedPools = [];
@@ -1244,14 +1138,13 @@ export function buildPeriodDrawSummary(poolDetails, options = {}) {
 
   let drawCount = 0;
   let jadeBoxCount = 0;
-  let resourceBoxCount = 0;
+
   let keyHitCount = 0;
 
   for (const detail of details) {
     const category = sharePoolCategory(detail.pool);
     const count = positiveTotalDraws(detail.pool, detail.batches);
     if (category === "jade-box") jadeBoxCount += count;
-    else if (category === "resource-box") resourceBoxCount += count;
     else drawCount += count;
 
     const check = canShareSinglePool(detail.pool);
@@ -1275,8 +1168,10 @@ export function buildPeriodDrawSummary(poolDetails, options = {}) {
         ? poolPeriodLabel(details[0].pool)
         : "暂无记录";
 
+  const rankSummary = shareRankSummary(options?.rankSummary);
   const summary = {
-    empty: details.length === 0,
+    empty: details.length === 0 && !rankSummary,
+    ...(rankSummary ? { rankSummary } : {}),
     periodLabel,
     theme: opts.theme,
     titlePack: opts.titlePack,
@@ -1291,8 +1186,7 @@ export function buildPeriodDrawSummary(poolDetails, options = {}) {
       factualPoolCount: factualPools.length,
       drawCount,
       jadeBoxCount,
-      resourceBoxCount,
-      totalActions: drawCount + jadeBoxCount + resourceBoxCount,
+      totalActions: drawCount + jadeBoxCount,
       keyHitCount,
     },
     ratedPools,

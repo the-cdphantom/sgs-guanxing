@@ -160,7 +160,7 @@ test("真实构建内联的组阵 Worker 第一次查询才解压，后续复用
     .map(({ init }) => init?.value)
     .filter((value) => typeof value === "string" && value.startsWith("H4sI"))
     .map((value) => gunzipSync(Buffer.from(value, "base64")).toString("utf8"))
-    .find((value) => value.includes("loadIndex") && value.includes("createLineupIndex"));
+    .find((value) => value.includes("self.onmessage") && /\bquery\b/.test(value));
   assert.ok(embedded, "重新构建后应包含独立推荐 Worker");
   let decoded = 0,
     response;

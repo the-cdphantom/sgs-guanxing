@@ -1,4 +1,5 @@
 import { isDefaultDrawKey, usesPoolKeyRules } from "./key-rules.mjs";
+import { buildItemArt } from "../item-art.mjs";
 import {
   GENERAL_TOKEN,
   hasRewardConversion,
@@ -107,12 +108,23 @@ export function recruitKeyRules(dropGenerals) {
   // The client uses item IDs here, not GeneralID or the milestone claim list.
   if (
     !Array.isArray(dropGenerals) ||
-    ![1, 5, 15].includes(dropGenerals.length) ||
+    ![1, 5, 14, 15].includes(dropGenerals.length) ||
     !dropGenerals.every(allowedId) ||
     new Set(dropGenerals).size !== dropGenerals.length
   )
     return null;
   return { prizes: [...dropGenerals] };
+}
+
+export function recruitPity(row) {
+  const direct = row?.ChooseRewardLoopNum;
+  if (direct === 100 || direct === 120) return direct;
+  if (direct != null) return null;
+  const rewards = row?.LoopChooseRewards;
+  const count = rewards?.[0]?.OpenTimes;
+  return (count === 100 || count === 120) &&
+    Array.isArray(rewards) && rewards.every(item => item?.OpenTimes === count)
+    ? count : null;
 }
 
 export function buildDrawCatalog(tables) {
@@ -275,7 +287,8 @@ export function buildDrawCatalog(tables) {
               ? recruitKeyRules(r.DropGenerals)
               : null
             : wheelRules(family, r, title),
-          family === "chest" && r.Param === 3 ? { category: "recruit" } : {},
+          family === "chest" && r.Param === 3
+            ? { category: "recruit", pityThreshold: recruitPity(r) } : {},
         );
       }
   }
@@ -375,6 +388,7 @@ export function buildDrawCatalog(tables) {
   return {
     pools,
     items,
+    artwork: buildItemArt(tables, itemRows),
     jadeBoxes,
     jadeActivities,
     jadeAliases,
@@ -386,14 +400,46 @@ export function buildDrawCatalog(tables) {
 const poolIdentity = ({ family, activityId, configId }) =>
   [family, activityId, configId].join(":");
 
+const recruitRows = (catalog, id) =>
+  (catalog?.pools["chest:" + id + ":" + id] ?? []).filter(row => row.category === "recruit");
+
 export function catalogKeyRules(pool, catalog, recruits = []) {
   if (pool.periodStart == null) return null;
-  const rows =
-    pool.family === "recruit"
-      ? recruits.filter((r) => r.activityId === pool.activityId)
-      : (catalog?.pools[poolIdentity(pool)] ?? []);
+  const rows = pool.family === "recruit"
+    ? recruits.filter(r => r.activityId === pool.activityId)
+    : (catalog?.pools[poolIdentity(pool)] ?? []);
   const matches = rows.filter((r) => r.start === pool.periodStart);
   return matches.length === 1 ? (matches[0].keyRules ?? null) : null;
+}
+
+// Exact period and identity; a live ConfID is kept separately from the
+// activity ID so existing pool keys and recorded batches remain intact.
+export function catalogRecruitMeta(pool, catalog, live) {
+  if (!pool || pool.periodStart == null) return null;
+  const matches = row => row?.start === pool.periodStart && row.end === pool.periodEnd;
+  if (pool.family === "recruit") {
+    const current = matches(live) ? live : null;
+    const id = current?.recruitConfigId ?? pool.recruitConfigId ?? pool.configId ?? pool.activityId;
+    const known = current?.keyRules ?? pool.keyRules;
+    const consistent = row => known?.prizes && row.keyRules
+      ? known.prizes.length === row.keyRules.prizes.length &&
+        known.prizes.every(id => row.keyRules.prizes.includes(id))
+      : Boolean(current?.recruitConfigId || pool.recruitConfigId ||
+        row.name && row.name === (current?.name || pool.name));
+    const exact = recruitRows(catalog, id).filter(matches);
+    let rows = exact.filter(consistent);
+    if (!exact.length && !current?.recruitConfigId && !pool.recruitConfigId && known?.prizes?.length)
+      rows = Object.values(catalog?.pools ?? {}).flat().filter(row =>
+        row.category === "recruit" && row.keyRules && matches(row) && consistent(row));
+    const configured = rows.length === 1 ? rows[0] : null;
+    if (!current && !configured) return null;
+    return { ...configured, ...current,
+      name: current?.name || configured?.name || pool.name,
+      keyRules: current?.keyRules ?? configured?.keyRules,
+      pityThreshold: current?.pityThreshold ?? pool.pityThreshold ?? configured?.pityThreshold };
+  }
+  const rows = (catalog?.pools[poolIdentity(pool)] ?? []).filter(matches);
+  return rows.length === 1 && rows[0].category === "recruit" ? rows[0] : null;
 }
 
 export function catalogDrawCategory(pool, catalog) {
@@ -436,13 +482,17 @@ export function describeDraw(draw, at, catalog, livePeriod) {
   const identity = poolIdentity(draw);
   const active = (row) => row && row.start <= at && at < row.end + 1000;
   const definite = (catalog?.pools[identity] ?? []).filter(active);
-  const meta =
+  let meta =
     jadePeriod ??
     (active(livePeriod)
       ? livePeriod
       : definite.length === 1
         ? definite[0]
         : null);
+  if (draw.family === "recruit" && meta) {
+    meta = catalogRecruitMeta({ ...draw, periodStart: meta.start, periodEnd: meta.end },
+      catalog, active(livePeriod) ? livePeriod : null) ?? meta;
+  }
   // Unknown dates must not silently merge distinct periods of a reused ID.
   const day = new Date(at + 8 * 3600000).toISOString().slice(0, 10);
   const month =
@@ -468,6 +518,8 @@ export function describeDraw(draw, at, catalog, livePeriod) {
       : (meta?.end ?? null),
     pendingDay: month || meta ? null : day,
     ...(month ? { month } : {}),
+    ...(meta?.pityThreshold ? { pityThreshold: meta.pityThreshold } : {}),
+    ...(meta?.recruitConfigId ? { recruitConfigId: meta.recruitConfigId } : {}),
     ...(isGeneralRecruitPool(draw)
       ? { category: "general-recruit" }
       : draw.family === "recruit"

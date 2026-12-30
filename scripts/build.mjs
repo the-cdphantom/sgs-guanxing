@@ -42,6 +42,7 @@ const worker = await build({
   write: false,
   format: "iife",
   target,
+  minify: true,
   loader: { ".wasm": "base64" },
   banner: { js: notice },
   legalComments: "inline",
@@ -103,6 +104,7 @@ const lineupWorker = await build({
   write: false,
   format: "iife",
   target,
+  minify: true,
   banner: { js: notice },
   legalComments: "inline",
   plugins: [

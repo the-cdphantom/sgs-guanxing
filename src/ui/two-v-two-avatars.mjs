@@ -3,7 +3,7 @@ import { escapeHTML as e } from "../html.mjs";
 
 export const AVATAR_OVERLAY_ID = "yjcm-stargazer-2v2-avatars";
 
-const CSS = `:host{display:block;pointer-events:none}
+const CSS = `:host{display:block;pointer-events:none}:host([hidden]){display:none!important}
 .layer{position:fixed;inset:0;overflow:hidden;pointer-events:none;font:11px/1.35 "Microsoft YaHei",sans-serif;color:#f4e7c7}
 .label,.highlight,.detail{pointer-events:none;box-sizing:border-box}
 .label{position:absolute;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:4px;padding:1px 5px;border:1px solid #c8a45a;border-radius:4px;background:rgba(43,30,19,.93);color:#f4e7c7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 2px 8px #0008}

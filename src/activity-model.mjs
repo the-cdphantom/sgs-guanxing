@@ -1,3 +1,4 @@
+import { createItemArt } from "./item-art.mjs";
 // Video and monitoring activity contract ported from the local optimized build.
 // Keep groups, specials and source dates stable for existing snapshots and digests.
 export function buildActivityModel(tables, now, official) {
@@ -49,6 +50,7 @@ export function buildActivityModel(tables, now, official) {
   }
 
   // 道具呈现：图标、悬停说明、皮肤完整大图（general/big/static）、武将技能。没有可用图标的保留文字。
+  const itemArt = createItemArt(skins, classical);
   function item(id, num) {
     const itemId = Number(id) || 0;
     const r = items.get(itemId);
@@ -62,29 +64,17 @@ export function buildActivityModel(tables, now, official) {
       tip: tips.get(itemId) || [],
     };
     if (!r) return out;
-    if (out.type === 5) {
-      const skin = skins.get(Number(r.SkinID));
-      if (skin && skin.Resource) {
-        out.icon = "res/assets/runtime/general/head/" + skin.Resource + ".png";
-        out.preview =
-          "res/assets/runtime/general/big/static/" + skin.Resource + ".png";
-      }
-    } else if (out.type === 4 || out.type === 235) {
-      const skin = classical.get(Number(r.GeneralID));
-      if (skin && skin.Resource)
-        out.icon = "res/assets/runtime/general/head/" + skin.Resource + ".png";
+    const art = itemArt(r);
+    out.icon = art.icon;
+    // Retain the monitoring model's historic preview field for stable digests.
+    if (out.type === 5) out.preview = art.preview;
+    if (out.type === 4 || out.type === 235) {
       // 武将悬停显示技能：GeneralCards.Character.Spell → Skills.SpellDesc。
       const character = characters.get(Number(r.GeneralID));
       out.skills = ((character && character.Spell) || [])
         .map((id) => spells.get(Number(id)))
         .filter((x) => x && x.Name)
         .map((x) => ({ name: text(x.Name), desc: text(x.Desc) }));
-    } else if (out.type === 6) {
-      if (r.Resource)
-        out.icon =
-          "res/assets/runtime/dress/static/head/" + r.Resource + ".png";
-    } else if (out.type !== 45 && out.type !== 157 && r.Resource) {
-      out.icon = "res/assets/runtime/item/80x80/" + r.Resource + ".png";
     }
     return out;
   }

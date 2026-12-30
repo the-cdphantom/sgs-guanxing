@@ -116,7 +116,7 @@ export function observeMatchAudio({
     handled = false;
   let wasPlaying = false;
   let ended = false;
-  let proxy = null;
+  const bindings = [];
   let waitingForDebut = false;
   let debutTimer = null;
 
@@ -127,11 +127,12 @@ export function observeMatchAudio({
   }
 
   function finish() {
-    if (openingAt !== null) stop();
+    const started = openingAt !== null;
     stopWaitingForDebut();
     openingAt = null;
     handled = true;
     ended = true;
+    if (started) stop();
   }
 
   function inspectOpening(atDebut = false) {
@@ -195,9 +196,9 @@ export function observeMatchAudio({
         debutTimer = win.setInterval(() => {
           try {
             detectDebut();
-            if (!handled && now() - requestedAt >= DEBUT_WAIT_MS)
-              stopWaitingForDebut();
           } catch {}
+          if (!handled && now() - requestedAt >= DEBUT_WAIT_MS)
+            stopWaitingForDebut();
         }, 32);
       }
     } catch {}
@@ -209,24 +210,43 @@ export function observeMatchAudio({
     if (openingAt !== null && !manager?.IsGameOver) inspectOpening();
   }
 
+  function unbind() {
+    for (const binding of bindings.splice(0)) {
+      binding.active = false;
+      try {
+        binding.target.off(binding.event, caller, binding.fn);
+      } catch {}
+    }
+    try { finish(); } catch {}
+    manager = seat = null;
+  }
+
+  function listen(target, event, handler) {
+    if (!target?.on || !target?.off) return;
+    const binding = { target, event, active: true };
+    binding.fn = (...args) => {
+      if (!binding.active) return;
+      try { handler(...args); } catch {
+        // Never propagate a plugin failure into Laya's synchronous dispatch.
+      }
+    };
+    bindings.push(binding);
+    target.on(event, caller, binding.fn);
+  }
+
   function bind(next) {
-    manager?.off?.(START, caller, firstTurn);
-    manager?.off?.(FIRST_TURN_ANIMATION, caller, firstTurn);
-    manager?.off?.(END, caller, finish);
-    proxy?.off?.(MING_ENTRANCE, caller, onEntrance);
-    proxy?.off?.(MING_ENTRANCE_FINISH, caller, onEntranceFinished);
-    finish();
+    unbind();
     manager = next;
     seat = next?.SelfSeat;
     handled = false;
     wasPlaying = false;
     ended = false;
-    proxy = next?.proxy;
-    next?.on?.(START, caller, firstTurn);
-    next?.on?.(FIRST_TURN_ANIMATION, caller, firstTurn);
-    next?.on?.(END, caller, finish);
-    proxy?.on?.(MING_ENTRANCE, caller, onEntrance);
-    proxy?.on?.(MING_ENTRANCE_FINISH, caller, onEntranceFinished);
+    const proxy = next?.proxy;
+    listen(next, START, firstTurn);
+    listen(next, FIRST_TURN_ANIMATION, firstTurn);
+    listen(next, END, finish);
+    listen(proxy, MING_ENTRANCE, onEntrance);
+    listen(proxy, MING_ENTRANCE_FINISH, onEntranceFinished);
   }
 
   function poll() {
@@ -265,7 +285,7 @@ export function observeMatchAudio({
       wasPlaying = playing;
     } catch {
       // Client teardown can invalidate wrappers before the next tick.
-      bind(null);
+      unbind();
     }
   }
 
@@ -273,6 +293,6 @@ export function observeMatchAudio({
   poll();
   return () => {
     win.clearInterval(timer);
-    bind(null);
+    unbind();
   };
 }

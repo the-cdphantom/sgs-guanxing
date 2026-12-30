@@ -217,17 +217,19 @@ export function selectOfficialCache(bundled, cached, now = Date.now()) {
   return articles.length === primary.articles.length ? primary : { ...primary, articles };
 }
 
-export async function fetchOfficial(parse, fetchText, now = Date.now(), cached) {
+export async function fetchOfficial(parse, fetchText, now = Date.now(), cached, onRankPeriods) {
   now = Math.floor(now / 1000) * 1000;
   const links = announcementLinks(parse(await fetchText(OFFICIAL_URL)));
   // Select by dates before limiting requests. Pinned posts may precede either issue.
-  const current = [], future = [];
+  const current = [], future = [], rankPeriods = [];
   for (const { title, url } of links) {
     let range;
     try { range = cycleRange(title, url); } catch { continue; }
+    rankPeriods.push({ ...range, url, title, fetchedAt: new Date().toISOString() });
     if (range.end >= now)
       (range.start <= now ? current : future).push({ ...range, url });
   }
+  onRankPeriods?.(rankPeriods);
   const selected = [
     ...current.sort((a, b) => b.start - a.start).slice(0, 2),
     ...future.sort((a, b) => a.start - b.start).slice(0, 2),
@@ -242,6 +244,7 @@ export async function fetchOfficial(parse, fetchText, now = Date.now(), cached) 
     partial: results.some(r => r.status === "rejected"),
     fetchedAt: new Date().toISOString(),
     articles: retainPeriods(articles, cached, now),
+    rankPeriods,
   };
 }
 

@@ -2,6 +2,8 @@ import { isGamePage } from "../platform.mjs";
 import { optional, observeDOM } from "../browser-access.mjs";
 import { createApp } from "../app/controller.mjs";
 import { createDrawLedger } from "../draw-ledger/service.mjs";
+import { createRankLedger } from "../rank-ledger/service.mjs";
+import { createGameEvents } from "../game-events.mjs";
 import { createMatchAudio } from "../match-audio/service.mjs";
 import { mount, ROOT_ID } from "../ui/panel.mjs";
 import { createTwoVTwoService } from "../two-v-two/service.mjs";
@@ -55,11 +57,11 @@ export function startUserscript(win, page = win, gm) {
   const frames = sameOriginFrames(win);
   trace(frames.length ? "02 已进入同源游戏框" : "02 已匹配游戏页");
   let uiDocument = frames[frames.length - 1]?.frame.ownerDocument ?? document;
-  function mountPanel({ app, twoVTwo, drawLedger, matchAudio, updates }) {
+  function mountPanel({ app, twoVTwo, drawLedger, rankLedger, matchAudio, updates }) {
     return mount({
       document: uiDocument,
       gameDocument: document,
-      services: { ...app, twoVTwo, drawLedger, matchAudio, updates },
+      services: { ...app, twoVTwo, drawLedger, rankLedger, matchAudio, updates },
     });
   }
   let active = null, poll;
@@ -69,6 +71,8 @@ export function startUserscript(win, page = win, gm) {
     active?.updates?.destroy();
     active?.matchAudio?.destroy();
     active?.drawLedger?.destroy();
+    active?.rankLedger?.destroy();
+    active?.events.destroy();
     active?.twoVTwo?.destroy();
     active?.app.destroy();
     active = null;
@@ -144,11 +148,15 @@ export function startUserscript(win, page = win, gm) {
       return;
     const app = createApp({ win, page, gm });
     const twoVTwo = optional(() => createTwoVTwoService(win, page));
+    const events = createGameEvents(win, page);
     const drawLedger = optional(() => createDrawLedger({
       win,
       page,
       loadCatalog: app.loadDrawCatalog,
+      events,
     }));
+    const rankLedger = optional(() => createRankLedger({ win, events, app }));
+    events.start();
     const matchAudio = optional(() => createMatchAudio({
       win,
       page,
@@ -161,9 +169,11 @@ export function startUserscript(win, page = win, gm) {
         app,
         twoVTwo,
         drawLedger,
+        rankLedger,
+        events,
         matchAudio,
         updates,
-        panel: mountPanel({ app, twoVTwo, drawLedger, matchAudio, updates }),
+        panel: mountPanel({ app, twoVTwo, drawLedger, rankLedger, matchAudio, updates }),
       };
       trace("03 入口已挂载");
       optional(() => win.requestAnimationFrame(() => {
@@ -183,6 +193,8 @@ export function startUserscript(win, page = win, gm) {
       updates?.destroy();
       matchAudio?.destroy();
       drawLedger?.destroy();
+      rankLedger?.destroy();
+      events.destroy();
       twoVTwo?.destroy();
       app.destroy();
       throw error;

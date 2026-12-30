@@ -169,3 +169,38 @@ test("没有接通账本时抽卡记录页签给出明确提示", async () => {
     dom.window.close();
   }
 });
+
+test("收起主面板后新抽卡通知不读取账本或图鉴，重新打开才刷新", async () => {
+  const dom = new JSDOM("<!doctype html><body></body>", {
+    url: "https://web.sanguosha.com/10/pc/index.html",
+    pretendToBeVisual: true,
+  });
+  const ledger = fakeLedger();
+  let notify, reads = 0, artReads = 0;
+  ledger.subscribe = fn => { notify = fn; fn(ledger.getState()); return () => {}; };
+  const list = ledger.listPools;
+  ledger.listPools = async () => { reads++; return list(); };
+  ledger.getArtwork = async () => { artReads++; return {}; };
+  const panel = mount({ document: dom.window.document, services: services({ ledger }) });
+  const tick = () => new Promise(resolve => setTimeout(resolve, 30));
+  try {
+    panel.show();
+    const ui = dom.window.document.querySelector("#yjcm-stargazer-root").shadowRoot;
+    ui.querySelector('[data-scope="draws"]').click();
+    await tick();
+    assert.equal(reads, 1);
+    assert.equal(artReads, 1);
+    panel.hide();
+    notify({ ...ledger.getState(), revision: 2 });
+    await tick();
+    assert.equal(reads, 1);
+    assert.equal(artReads, 1);
+    panel.show();
+    await tick();
+    assert.equal(reads, 2);
+    assert.equal(artReads, 2);
+  } finally {
+    panel.destroy();
+    dom.window.close();
+  }
+});

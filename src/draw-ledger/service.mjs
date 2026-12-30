@@ -2,6 +2,7 @@ import {
   buildDrawCatalog,
   catalogDrawCategory,
   catalogKeyRules,
+  catalogRecruitMeta,
   describeDraw,
 } from "./catalog.mjs";
 import { usesPoolKeyRules } from "./key-rules.mjs";
@@ -23,6 +24,7 @@ export function createDrawLedger({
   win,
   page = win,
   loadCatalog,
+  events,
   store = new DrawStore(database(win)),
   now = Date.now,
   uuid = () => batchId(win.crypto),
@@ -30,6 +32,7 @@ export function createDrawLedger({
   let closing = false,
     order = 0,
     catalog,
+    catalogJob,
     catalogAt = -Infinity,
     freshAt = -Infinity;
   let state = { capture: "waiting", revision: 0, unrecognized: 0, error: null };
@@ -76,25 +79,39 @@ export function createDrawLedger({
       return catalog;
     if (fresh) freshAt = now();
     else catalogAt = now();
-    try {
-      if (!closing && loadCatalog) catalog = await loadCatalog({ fresh });
-    } catch {
-      /* Keep the draw even when only IDs are known. */
+    if (!closing && loadCatalog && !catalogJob) {
+      catalogJob = Promise.resolve().then(() => loadCatalog({ fresh }))
+        .then(value => { catalog = value; }).catch(() => {}).finally(() => { catalogJob = null; });
     }
+    if (catalogJob) await catalogJob;
     return (catalog ??= buildDrawCatalog({}));
   }
 
   async function classifyLegacyPools(pools) {
     const needsCategory = (pool) =>
       pool?.family === "chest" && pool.periodStart != null && !pool.category;
-    const current = pools.some(needsCategory) ? await getCatalog() : null;
-    return pools.map((pool) => {
+    const needsRecruit = pool => pool?.periodStart != null &&
+      (pool.family === "recruit" || pool.category === "recruit") &&
+      (!pool.pityThreshold || !pool.keyRules);
+    const current = pools.some(pool => needsCategory(pool) || needsRecruit(pool))
+      ? await getCatalog() : null;
+    const enriched = pools.map((pool) => {
       if (isGeneralRecruitPool(pool))
         return { ...pool, category: "general-recruit" };
-      const category =
-        needsCategory(pool) && catalogDrawCategory(pool, current);
+      const meta = catalogRecruitMeta(pool, current, recruitPeriods.get(pool?.activityId));
+      if (meta) return { ...pool,
+        ...(meta.name ? { name: meta.name } : {}),
+        ...(meta.category ? { category: meta.category } : {}),
+        ...(meta.pityThreshold ? { pityThreshold: meta.pityThreshold } : {}),
+        ...(meta.recruitConfigId ? { recruitConfigId: meta.recruitConfigId } : {}),
+        keyRules: meta.keyRules ?? pool.keyRules };
+      const category = needsCategory(pool) && catalogDrawCategory(pool, current);
       return category ? { ...pool, category } : pool;
     });
+    await store.saveRecruitMetadata?.(enriched.filter((pool, i) =>
+      pool?.pityThreshold && (pool.pityThreshold !== pools[i].pityThreshold ||
+        pool.recruitConfigId !== pools[i].recruitConfigId))).catch(() => {});
+    return enriched;
   }
 
   async function flush() {
@@ -109,10 +126,13 @@ export function createDrawLedger({
       if (closing) break; // Staged draws are still available on the next page load.
       const { draw, livePeriod, at, id } = event;
       if (draw.family === "jade-box") waitingForJadeCatalog--;
-      let info = describeDraw(draw, at, current, livePeriod);
+      const live = recruitPeriods.get(draw.activityId);
+      const period = livePeriod ?? (draw.family === "recruit" ? live : null);
+      let info = describeDraw(draw, at, current, period);
       if (
         !info ||
         (draw.family !== "jade-box" && info.pool.periodStart === null) ||
+        (info.pool.category === "recruit" && !info.pool.pityThreshold) ||
         (draw.family === "resource-box" && !info.pool.resourceDrops) ||
         (usesPoolKeyRules(draw.family) &&
           draw.family !== "recruit" &&
@@ -125,7 +145,7 @@ export function createDrawLedger({
       ) {
         current = await getCatalog(true);
         if (closing) break;
-        info = describeDraw(draw, at, current, livePeriod);
+        info = describeDraw(draw, at, current, period);
       }
       if (!info) {
         // No usable configuration yet: leave evidence for the next flush.
@@ -186,6 +206,7 @@ export function createDrawLedger({
     );
   }
   const stop = observeGameDraws(win, page, {
+    events,
     draw: capture,
     status: (capture) => update({ capture }),
     unrecognized: () => update({ unrecognized: state.unrecognized + 1 }),
@@ -206,6 +227,21 @@ export function createDrawLedger({
     return schedule(fn, false);
   };
 
+  async function readDetail(key) {
+    const result = await store.readPool(key);
+    [result.pool] = await classifyLegacyPools([result.pool]);
+    const pool = result.pool;
+    if (pool?.periodStart != null && usesPoolKeyRules(pool.family) && !pool.keyRules) {
+      const live = recruitPeriods.get(pool.activityId);
+      let current = pool.family === "recruit" ? null : await getCatalog();
+      const rules = () => catalogKeyRules(pool, current, live ? [live] : []);
+      if (pool.family !== "recruit" && !rules()) current = await getCatalog(true);
+      const keyRules = rules();
+      if (keyRules) result.pool = { ...pool, keyRules };
+    }
+    return summarizePool(result);
+  }
+
   return {
     ready,
     getState: () => state,
@@ -217,26 +253,20 @@ export function createDrawLedger({
     },
     listPools: () =>
       read(async () => classifyLegacyPools(await store.listPools())),
-    readPool: (key) =>
-      read(async () => {
-        const result = await store.readPool(key);
-        [result.pool] = await classifyLegacyPools([result.pool]);
-        const pool = result.pool;
-        if (
-          pool?.periodStart != null &&
-          usesPoolKeyRules(pool.family) &&
-          !pool.keyRules
-        ) {
-          const live = recruitPeriods.get(pool.activityId);
-          let current = pool.family === "recruit" ? null : await getCatalog();
-          const rules = () => catalogKeyRules(pool, current, live ? [live] : []);
-          if (pool.family !== "recruit" && !rules())
-            current = await getCatalog(true);
-          const keyRules = rules();
-          if (keyRules) result.pool = { ...pool, keyRules };
-        }
-        return summarizePool(result);
-      }),
+    // Ephemeral presentation data. Neither icons nor images enter the ledger.
+    getArtwork: async () => (await getCatalog()).artwork || {},
+    poolHighlights: (keys) => read(async () => {
+      const result = {};
+      for (const key of keys) {
+        const detail = await readDetail(key);
+        if (detail) result[key] = {
+          count: new Set(detail.keyHits.map(hit => hit.batchId)).size,
+            prizes: [...new Set([...(detail.pool.keyRules?.prizes || []), ...detail.keyHits.map(hit => hit.id)])],
+        };
+      }
+      return result;
+    }),
+    readPool: (key) => read(() => readDetail(key)),
     setKeyItem: (key, itemId, value) => {
       if (
         typeof key !== "string" ||
@@ -250,7 +280,11 @@ export function createDrawLedger({
         return ok;
       });
     },
-    exportLedger: () => read(() => store.exportAll()),
+    exportLedger: () => read(async () => {
+      const data = await store.exportAll();
+      data.pools = await classifyLegacyPools(data.pools);
+      return data;
+    }),
     clear: () =>
       read(async () => {
         await store.clear();

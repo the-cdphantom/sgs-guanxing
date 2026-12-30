@@ -182,6 +182,53 @@ test("full-screen debut waits for the correct animation and triggers before firs
   }
 });
 
+test("plugin callback or teardown failure cannot interrupt native effect listeners", () => {
+  const manager = table([1, 2, 3, MING_ZHAO_YUN]);
+  const bus = table([]);
+  manager.proxy = bus;
+  const scene = new (class TableGameScene {})();
+  scene.Manager = manager;
+  const stage = { numChildren: 1, getChildAt: () => scene };
+  const timers = new Map();
+  const stop = observeMatchAudio({
+    win: {
+      setInterval(fn, delay) { timers.set(delay, fn); return delay; },
+      clearInterval(delay) { timers.delete(delay); },
+    },
+    page: { Laya: { stage } },
+    start() { throw new Error("audio unavailable"); },
+    stop() { throw new Error("audio teardown unavailable"); },
+  });
+  try {
+    const entranceFinished = "logicmsg.CGeneralSkinEnterBattleEventFinishNotify";
+    let native = 0;
+    function dispatch(target, topic, ...args) {
+      target.listeners.get(topic)(...args);
+      native++;
+    }
+    // Laya dispatch is synchronous: a listener exception would skip native++.
+    dispatch(manager, "GAME_START_TURN");
+    dispatch(manager, "GAME_OVER_EVENT");
+    assert.equal(native, 2);
+    // Another round starts with a throwing client getter.
+    timers.get(250)();
+    const original = Object.getOwnPropertyDescriptor(manager, "SelfSeat");
+    Object.defineProperty(manager, "SelfSeat", { configurable: true, get() { throw Error("scene disposed"); } });
+    dispatch(manager, "START_FIRST_TURN_NOTIFY");
+    dispatch(bus, entranceFinished);
+    assert.equal(native, 4);
+    Object.defineProperty(manager, "SelfSeat", original);
+    const stale = manager.listeners.get("GAME_START_TURN");
+    manager.off = () => { throw Error("old dispatcher disposed"); };
+    stop();
+    assert.doesNotThrow(() => stale());
+    assert.equal(bus.listeners.size, 0);
+    assert.equal(timers.size, 0);
+  } finally {
+    stop();
+  }
+});
+
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const defaults = {
   friendly: btoa("friendly"),

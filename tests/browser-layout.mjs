@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -78,8 +78,10 @@ const tables = {
   "Skills.sgs": { SpellDesc: [{ SpellId: 1, Name: "测试技能" }] },
   "GameItemConfig.sgs": {
     Items: [{ ItemID: 1, ItemName: "测试道具" }],
-    ItemConf: [{ ItemID: 1, ItemName: "测试道具" }],
+    ItemConf: [{ ItemID: 1, ItemName: "测试道具", ItemType: 4, GeneralID: 1 },
+      { ItemID: 2, ItemName: "缺图道具", ItemType: 3, Resource: "missing-fixture" }],
   },
+  "GeneralSkinInfoConfig.sgs": { SkinConf: [{SkinID: 1, SkinGradeType: 1, RelationGeneralID: [1], Resource: "draw-fixture"}] },
   "FightLandlordConfig.sgs": {
     GameFightLord2022GeneralConf: generals.map(
       ({ GeneralID, GeneralName }) => ({
@@ -110,6 +112,10 @@ const bundle = await readFile(
   new URL("../dist/yjcm-stargazer.user.js", import.meta.url),
   "utf8",
 );
+const fixturePng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH1sAAAAASUVORK5CYII=";
+const previewDir = process.env.STARGAZER_DRAW_PREVIEWS;
+const fixtureHead = process.env.STARGAZER_DRAW_HEAD ? await readFile(process.env.STARGAZER_DRAW_HEAD, "base64") : fixturePng;
+const fixtureSplash = process.env.STARGAZER_DRAW_SPLASH ? await readFile(process.env.STARGAZER_DRAW_SPLASH, "base64") : fixturePng;
 
 async function waitFor(check, label, timeout = 10000) {
   const end = Date.now() + timeout;
@@ -193,6 +199,13 @@ async function runBrowserChecks() {
     }
     if (message.method !== "Fetch.requestPaused") return;
     const { requestId, request } = message.params;
+    if (request.url.includes("/res/assets/runtime/general/") && request.url.endsWith("/draw-fixture.png")) {
+      void send("Fetch.fulfillRequest", { requestId, responseCode: 200,
+        responseHeaders: [{ name: "Access-Control-Allow-Origin", value: "*" }, { name: "Content-Type", value: "image/png" }],
+        body: request.url.includes("/big/static/") ? fixtureSplash : fixtureHead,
+      }).catch(error => { interceptError = error; });
+      return;
+    }
     if (request.url === updates.channels[0].manifestUrl) {
       void send("Fetch.fulfillRequest", {
         requestId, responseCode: 200,
@@ -437,13 +450,14 @@ async function runBrowserChecks() {
     window.Laya = { EventDispatcher };
     window.injectDraw = () => {
       const wb = new WBMgr();
+      window.rankFixtureDispatcher = wb;
       wb.event("cmsg.CNotifyActivityList", [{ Protocol: { errCode: 0, ProtoData: { activityData: [{
         activityConfigTyp: 1, activityID: 69, activityContent: JSON.stringify({
-          Name: "回归测试纳贤", StartTimeStr: "2025-01-01 00:00:00", EndTimeStr: "2099-01-01 00:00:00",
+          Name: "回归测试纳贤", StartTimeStr: "2025-01-01 00:00:00", EndTimeStr: "2099-01-01 00:00:00", DropGenerals: [1], ChooseRewardLoopNum: 120,
         }),
       }] } } }, false]);
       const results = { Protocol: { errCode: 0, ProtoData: {
-        activityID: 69, drawType: 2, rewards: [{ itemID: 1, num: 6 }],
+        activityID: 69, drawType: 2, rewards: [{ itemID: 1, num: 6 }, { itemID: 2, num: 1 }],
       } } };
       wb.event("cmsg.CRespNaXianActivityOpen", [results, false]);
       wb.event("cmsg.CRespNaXianActivityOpen", [results, false]);
@@ -469,10 +483,42 @@ async function runBrowserChecks() {
   })`), "draw ledger recorded");
   assert.equal(recordedDraw.pools[0].name, "回归测试纳贤");
   assert.equal(recordedDraw.pools[0].totalDraws, 10);
+  assert.equal(recordedDraw.pools[0].pityThreshold, 120);
   assert.equal(recordedDraw.batches.length, 1);
   assert.equal(recordedDraw.batches[0].items[0].name, "测试道具");
   assert.deepEqual([recordedDraw.batches[0].firstDraw, recordedDraw.batches[0].lastDraw], [1, 10]);
   assert.deepEqual(requests, ["broken", "10"]);
+  await evaluate(`(() => {
+    const wb = window.rankFixtureDispatcher;
+    const emit = (topic, data, replay = false) => wb.event(topic, [
+      { Protocol: { errCode: 0, ProtoData: data } }, replay
+    ]);
+    emit("cmsg.CRespLogin", { userID: 424242 });
+    emit("cmsg.CNotifyUserOfficialRankData", { officialRankData: { score: 500 } }, true);
+    emit("cmsg.CNotifyUserOfficialRankData", { officialRankData: { score: 1230, officialRankScore: { 1: 200 } } });
+    emit("cmsg.CRespLogin", { userID: 515151 });
+    emit("cmsg.CNotifyUserOfficialRankData", { officialRankData: { score: 81, officialRankScore: { 10: 7 } } });
+  })()`);
+  const recordedRanks = await waitFor(() => evaluate(`new Promise((resolve, reject) => {
+    const opening = indexedDB.open("yjcm-stargazer-rank-ledger-v1");
+    opening.onerror = () => reject(opening.error);
+    opening.onsuccess = () => {
+      const db = opening.result;
+      const tx = db.transaction(["profiles", "samples"]);
+      const profiles = tx.objectStore("profiles").getAll(), samples = tx.objectStore("samples").getAll();
+      tx.oncomplete = () => {
+        db.close();
+        resolve(samples.result.length >= 2 ? { profiles: profiles.result, samples: samples.result } : null);
+      };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  })`), "rank ledger recorded");
+  assert.equal(recordedRanks.profiles.length, 2);
+  assert.ok(recordedRanks.profiles.every(row => /^[a-f0-9]{64}$/.test(row.identity)));
+  assert.deepEqual(recordedRanks.samples.map(row => row.score), [1230, 81]);
+  assert.equal(new Set(recordedRanks.samples.map(row => row.profileId)).size, 2);
+  assert.deepEqual(recordedRanks.samples.map(row => row.breakdown), [{1:200},{10:7}]);
+  console.log("帅点账本：打包脚本与抽卡共用监听，过滤回放、保存分类点数并按登录角色分档。");
   await evaluate("delete window.configCustomUrl");
   console.log("抽卡账本：无基线时主源 ZIP 损坏，官网保底读出道具名，保存十连、匹配池期、合并重复通知。");
 
@@ -769,6 +815,8 @@ async function runBrowserChecks() {
     drawPanel.text.includes("回归测试纳贤") &&
       drawPanel.text.includes("共记录 10 抽") &&
       drawPanel.text.includes("第 1–10 抽") &&
+      drawPanel.text.includes("本池保底参考：120 抽") &&
+      drawPanel.text.includes("保底参考 10/120 抽") &&
       drawPanel.text.includes("关键道具设置") &&
       !drawPanel.text.includes("转换将符"),
     "抽卡记录未显示纳贤主推或关键道具统计",
@@ -792,6 +840,18 @@ async function runBrowserChecks() {
     const overlay = shadow.querySelector('.draw-share-overlay');
     return !overlay || getComputedStyle(overlay).display === 'none';
   })()`);
+  await waitFor(() => evaluate(`(() => {
+    const s=document.querySelector('#yjcm-stargazer-root').shadowRoot;
+    return !!s.querySelector('.draw-pool img')?.naturalWidth &&
+      !!s.querySelector('.draw-splash img')?.naturalWidth &&
+      !!s.querySelector('.draw-hit img')?.naturalWidth &&
+      !!s.querySelector('.draw-items [data-art-id="2"][data-letter="缺"]') &&
+      !s.querySelector('.draw-items [data-art-id="2"] img');
+  })()`), "配置图鉴与缺图徽章", 15000);
+  await evaluate("document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.draw-hero [data-art-preview]').click()");
+  await waitFor(() => evaluate("!!document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.draw-art-dialog img')?.naturalWidth"), "完整立绘弹层");
+  await evaluate("document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.draw-art-dialog button').click()");
+  if (previewDir) await writeFile(join(previewDir, "mobile-ledger.png"), Buffer.from((await send("Page.captureScreenshot", {format:"png"})).data, "base64"));
   check(shareInitiallyHidden, "未点击分享时弹窗遮罩已显示", "390×720", "draws-share");
   await evaluate(`(() => {
     const shadow = document.querySelector('#yjcm-stargazer-root').shadowRoot;
@@ -824,12 +884,12 @@ async function runBrowserChecks() {
       width: rect.width,
     };
   })()`);
-  console.log(JSON.stringify({ sharePanel: { theme: sharePanel.theme, mode: sharePanel.mode, canvasBytes: sharePanel.canvasBytes } }));
+  console.log(JSON.stringify({ sharePanel }));
   check(
     sharePanel.theme === "light" &&
       sharePanel.mode === "true" &&
       sharePanel.packDisabled === false &&
-      sharePanel.nameMax === "16" &&
+      sharePanel.nameMax === "32" &&
       sharePanel.canvasBytes > 1000 &&
       !/纯本机离线|不自动读取游戏账号/.test(sharePanel.text) &&
       sharePanel.inside &&
@@ -838,6 +898,11 @@ async function runBrowserChecks() {
     "390×720",
     "draws-share",
   );
+  if (previewDir) {
+    const image = await evaluate("document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.draw-share-preview canvas').toDataURL('image/png')");
+    await writeFile(join(previewDir, "single-paper.png"), Buffer.from(image.split(",")[1], "base64"));
+    await writeFile(join(previewDir, "mobile-studio.png"), Buffer.from((await send("Page.captureScreenshot", {format:"png"})).data, "base64"));
+  }
   await evaluate(`(() => {
     const shadow = document.querySelector('#yjcm-stargazer-root').shadowRoot;
     const input = shadow.querySelector('[data-share-name]');
@@ -886,27 +951,165 @@ async function runBrowserChecks() {
     const shadow = document.querySelector('#yjcm-stargazer-root').shadowRoot;
     return {
       options: shadow.querySelector('[data-share-period]').options.length,
+      keys: [...shadow.querySelectorAll('[data-share-pick]')].map(input=>input.dataset.sharePick),
+      selected: [...shadow.querySelectorAll('[data-share-pick]:checked')].map(input=>input.dataset.sharePick),
+      inside: shadow.querySelector('.draw-share-modal').scrollWidth <= shadow.querySelector('.draw-share-modal').clientWidth+1,
+      clean: !shadow.querySelector('[data-share-basis]') && !shadow.querySelector('.draw-share-modal').textContent.includes("概率"),
       status: shadow.querySelector('.draw-share-status').textContent,
       canvasBytes: shadow.querySelector('.draw-share-preview canvas').toDataURL('image/png').length,
     };
   })()`);
   check(
-    shareSummary.options > 0 &&
+    shareSummary.options > 0 && shareSummary.clean && shareSummary.inside &&
       shareSummary.canvasBytes > 1000 &&
       !/error/i.test(shareSummary.status),
     "本期抽卡总结未生成或周期为空",
     "390×720",
     "draws-summary",
   );
-  await evaluate(
-    "document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('[data-share-close]').click()",
-  );
+  if (previewDir) {
+    const image = await evaluate("document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.draw-share-preview canvas').toDataURL('image/png')");
+    await writeFile(join(previewDir, "period-paper.png"), Buffer.from(image.split(",")[1], "base64"));
+  }
+  const shadowExpr = "document.querySelector('#yjcm-stargazer-root').shadowRoot";
+  const snapLedger = async name => {
+    if (!previewDir) return;
+    await delay(160);
+    await writeFile(join(previewDir,name+".png"),Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64"));
+  };
+
+  // Populate the isolated test origin only after the capture/replay assertions.
+  await evaluate(`new Promise((resolve,reject)=>{
+    const req=indexedDB.open("yjcm-stargazer-rank-ledger-v1");
+    req.onerror=()=>reject(req.error);
+    req.onsuccess=()=>{
+      const db=req.result, tx=db.transaction(["periods","profiles","samples"],"readwrite");
+      const profiles=tx.objectStore("profiles"), samples=tx.objectStore("samples");
+      const day=86400000, now=Date.now(), origin=now-3*day;
+      samples.getAll().onsuccess=({target})=>{
+        const [a,b]=target.result;
+        profiles.get(b.profileId).onsuccess=({target})=>profiles.put({...target.result,name:"主号"});
+        profiles.get(a.profileId).onsuccess=({target})=>profiles.put({...target.result,name:"小号"});
+        profiles.put({id:"mock-third",name:"军八号",pending:false});
+        samples.put({...a,score:9420,at:now-1,lastAt:now-1});
+        samples.add({profileId:"mock-third",sessionId:"mock",score:14180,at:now-1,lastAt:now-1,breakdown:{}});
+        const startScores=[18220,17640,17380,17420];
+        for(const [i,title] of ["元旦盛典","冬至祈福","盛典纳贤","小雪活动"].entries()){
+          const start=Math.floor((origin-i*7*day)/1000)*1000,end=start+7*day-1000;
+          tx.objectStore("periods").put({start,end,key:"period:"+start+":"+end,title,sourceUrl:"https://x.sanguosha.com/news/20261220_8888_123"+i+".html",fetchedAt:new Date(now).toISOString()});
+          const series=i?[startScores[i],startScores[i-1]]:[18220,18340,18520,18640];
+          series.forEach((score,n)=>{
+            const at=n===series.length-1?(i?end:now-1):start+60000+n*day;
+            const row={profileId:b.profileId,sessionId:"mock",at,lastAt:at,score,breakdown:{1:500+(n>=2?180:0),6:300+(n?80:0),7:150+(n>=3?120:0),10:70+(n?40:0)}};
+            if(!i && n===0)samples.put({...row,id:b.id});else samples.add(row);
+          });
+        }
+      };
+      tx.onabort=()=>reject(tx.error);
+      tx.oncomplete=()=>{db.close();resolve(true)};
+    };
+  })`);
+  async function checkRank(width) {
+    const ok=await evaluate(`(() => {
+      const s=${shadowExpr};
+      const select=s.querySelector('.draw-category-select');
+      if (innerWidth < 500) {select.value="rank";select.dispatchEvent(new Event("change"));}
+      else s.querySelector('[data-draw-category="rank"]').click();
+      const node=s.querySelector('.draw-rank');
+      s.querySelector('.content').scrollTop=0;
+      return !node.hidden && node.clientWidth>0 && node.scrollWidth<=node.clientWidth+1 &&
+        s.querySelector('.draw-body').hidden && getComputedStyle(s.querySelector('.draw-body')).display==="none" &&
+        s.querySelector('[data-draw="clear"]').hidden && select.value==="rank";
+    })()`);
+    assert.ok(ok,"帅点独立模块布局 "+width);
+    // The seeded history becomes visible after the tab's asynchronous refresh.
+    await waitFor(()=>evaluate(`${shadowExpr}.querySelectorAll('.rk-line').length>=4 && ${shadowExpr}.querySelector('.rk-total')?.textContent.includes("元旦盛典")`),"帅点模拟期次与明细加载");
+    const layout=await evaluate(`(() => {
+      const s=${shadowExpr};
+      const el=s.querySelector('.draw-rank');
+      return {overflow: el.scrollWidth-el.clientWidth,cols:getComputedStyle(s.querySelector('.rk-page')).gridTemplateColumns.split(' ').length,detail:s.querySelector('.rk-total').innerText};
+    })()`);
+    console.log("帅点双栏",width,layout);
+    assert.ok(layout.overflow<=1 && layout.cols===(width>700?2:1) && layout.detail.includes("+420"));
+    await snapLedger("rank-"+width);
+    assert.ok(await evaluate(`(() => {
+      const s=${shadowExpr}, info=s.querySelector('.rk-main'), tab=s.querySelector('.draw-rank');
+      return !s.querySelector('[data-rank-badge]').hidden && info.scrollWidth<=info.clientWidth+1 && tab.scrollWidth<=tab.clientWidth+1;
+    })()`));
+    const scrollRank=async selector=>evaluate(`(() => {
+      const s=${shadowExpr}, content=s.querySelector('.content'), el=s.querySelector(${JSON.stringify(selector)});
+      content.scrollTop+=el.getBoundingClientRect().top-content.getBoundingClientRect().top-8;
+      return el.scrollWidth<=el.clientWidth+1 && content.scrollWidth<=content.clientWidth+1;
+    })()`);
+    assert.ok(await scrollRank(".rk-main"));
+    await evaluate(shadowExpr+".querySelector('[data-rank-filter=all]').click()");
+    assert.equal(await evaluate(shadowExpr+".querySelectorAll('.rk-bar').length"),10);
+    await evaluate(shadowExpr+".querySelector('[data-rank-filter=changed]').click()");
+    await snapLedger("rank-sources-"+width);
+    assert.ok(await scrollRank(".rk-list"));
+    await snapLedger("rank-history-"+width);
+    await evaluate(shadowExpr+".querySelector('.content').scrollTop=0");
+    await evaluate(`${shadowExpr}.querySelector('[data-rank-manage]').click()`);
+    await snapLedger("rank-manage-"+width);
+    assert.ok(await evaluate(`(() => {
+      const box=${shadowExpr}.querySelector('.rk-manage');
+      return box.open && box.scrollWidth<=box.clientWidth+1 && box.getBoundingClientRect().right<=innerWidth;
+    })()`));
+    await send("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+    await send("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+    assert.ok(await evaluate(`!${shadowExpr}.querySelector('.rk-manage') && ${shadowExpr}.querySelector('.draw-rank').offsetWidth>0`));
+    if(width>700){
+      await evaluate(`${shadowExpr}.host.dataset.theme="dark"`);
+      await snapLedger("rank-dark");
+      await scrollRank(".rk-box .rk-bars");
+      await snapLedger("rank-dark-detail");
+      await evaluate(shadowExpr+".querySelector('.content').scrollTop=0");
+      await evaluate(`${shadowExpr}.host.dataset.theme="light"`);
+    }
+    if(width===390){
+      await evaluate(`(() => {
+        const s=${shadowExpr}, chip=s.querySelector('[data-rank-profile][aria-pressed=true] span');
+        chip.textContent='长备注'.repeat(10)+'甲乙';
+        s.querySelector('[data-rank-manage]').click();
+        s.querySelector('[data-rank-name]').value=chip.textContent;
+        return true;
+      })()`);
+      assert.ok(await evaluate(`['.rk-accounts','.rk-manage','.draw-rank'].every(x=>{
+        const e=${shadowExpr}.querySelector(x);
+        return e.scrollWidth<=e.clientWidth+1;
+      })`));
+      await snapLedger("rank-long-390");
+      await evaluate(shadowExpr+".querySelector('.rk-manage button').click()");
+      await snapLedger("rank-remark-390");
+    }
+    await evaluate(shadowExpr+".querySelector('[data-draw-category=recruit]').click()");
+    await waitFor(()=>evaluate("!!"+shadowExpr+".querySelector('[data-draw=share]')"),"恢复抽卡页");
+  }
+  await evaluate(shadowExpr+".querySelector('[data-share-close]').click()");
+  await send("Emulation.setDeviceMetricsOverride",{width:390,height:720,deviceScaleFactor:1,mobile:false});
+  await checkRank(390);
   await send("Emulation.setDeviceMetricsOverride", {
     width: 1440,
     height: 720,
     deviceScaleFactor: 1,
     mobile: false,
   });
+  await checkRank(1440);
+  if (previewDir) {
+    await evaluate("document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.content').scrollTop=0");
+    await delay(200);
+    await writeFile(join(previewDir, "desktop-ledger.png"), Buffer.from((await send("Page.captureScreenshot", {format:"png"})).data, "base64"));
+  }
+  const oldTone = await evaluate(`(() => {
+    const host = document.querySelector('#yjcm-stargazer-root');
+    const previous = host.dataset.theme;
+    host.dataset.theme = "dark";
+    return previous;
+  })()`);
+  await delay(100);
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.draw-ledger')).backgroundColor"), "rgb(26, 21, 16)");
+  if (previewDir) await writeFile(join(previewDir, "desktop-ledger-dark.png"), Buffer.from((await send("Page.captureScreenshot", {format:"png"})).data, "base64"));
+  await evaluate(`document.querySelector('#yjcm-stargazer-root').dataset.theme = ${JSON.stringify(oldTone)}`);
   await evaluate(
     "document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('[data-draw=\"share\"]').click()",
   );
@@ -924,12 +1127,33 @@ async function runBrowserChecks() {
     const rect = modal.getBoundingClientRect();
     return { width: rect.width, inside: rect.left >= 0 && rect.right <= innerWidth + 1, canvas: shadow.querySelector('.draw-share-preview canvas').width };
   })()`);
+  console.log(JSON.stringify({desktopShare}));
+  if (previewDir) {
+    await writeFile(join(previewDir, "desktop-studio.png"), Buffer.from((await send("Page.captureScreenshot", {format:"png"})).data, "base64"));
+    const image = await evaluate("document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.draw-share-preview canvas').toDataURL('image/png')");
+    await writeFile(join(previewDir, "single-empire.png"), Buffer.from(image.split(",")[1], "base64"));
+  }
   check(
     desktopShare.inside && desktopShare.width >= 600 && desktopShare.canvas >= 1520,
     "1440 桌面分享弹窗布局异常",
     "1440×720",
     "draws-share",
   );
+  await evaluate(`(() => {
+    const s=document.querySelector('#yjcm-stargazer-root').shadowRoot;
+    s.querySelector('[data-theme-choice="dark"]').click();
+  })()`);
+  await waitFor(() => evaluate(`(() => {
+    const s=document.querySelector('#yjcm-stargazer-root').shadowRoot;
+    return s.querySelector('.draw-share-modal').dataset.tone === "dark" &&
+      s.querySelector('.draw-share-status').textContent.includes('预览已生成') &&
+      s.querySelector('canvas[aria-label="战绩图预览"]').toDataURL().length > 1000;
+  })()`), "暗金分享可出图");
+  assert.ok(await evaluate(`new Promise(resolve => document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.draw-share-preview canvas').toBlob(blob => resolve(blob?.size > 1000), 'image/png'))`), "带图鉴的暗金图可导出 PNG");
+  if (previewDir) {
+    const image = await evaluate("document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.draw-share-preview canvas').toDataURL('image/png')");
+    await writeFile(join(previewDir, "single-dark.png"), Buffer.from(image.split(",")[1], "base64"));
+  }
   await evaluate(
     "document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('[data-share-close]').click()",
   );
@@ -1186,6 +1410,21 @@ async function runBrowserChecks() {
         lastAt: now,
       });
       const batches = tx.objectStore("batches");
+      const shallowKey="tiny-summary";
+      tx.objectStore("pools").put({key:shallowKey,family:"recruit",name:"浅尝测试池",
+        activityId:991,configId:991,periodStart:now-86400000,periodEnd:now+86400000,
+        totalDraws:3,batchCount:1,firstAt:now-86400000,lastAt:now-86400000,keyRules:{prizes:[1]}});
+      batches.put({id:shallowKey,poolKey:shallowKey,at:now-86400000,count:3,firstDraw:1,lastDraw:3,
+        items:[{id:2,name:"普通道具",quantity:3,defaultKey:false}]});
+      for (const pity of [100, 120]) {
+        const key = "pity-test-" + pity;
+        tx.objectStore("pools").put({ key, family: "recruit", activityId: pity, configId: pity,
+          name: pity + "档测试池", periodStart: now - 86400000, periodEnd: now + 86400000,
+          totalDraws: 100, batchCount: 1, firstAt: now, lastAt: now,
+          pityThreshold: pity, keyRules: { prizes: [1] } });
+        batches.put({ id:key, poolKey:key, at:now, count:1, firstDraw:100,lastDraw:100,
+          items:[{id:1,name:"测试武将",quantity:1,defaultKey:true}] });
+      }
       batches.put({
         id: "jade-browser-test-1",
         poolKey: "jade-browser-test",
@@ -1272,6 +1511,67 @@ async function runBrowserChecks() {
     "抽卡记录分类入口",
     15000,
   );
+  await waitFor(()=>evaluate(shadowExpr+".querySelector('.draw-pools').textContent.includes('档测试池')"),"测试池加载");
+  await evaluate(shadowExpr+".querySelector('[data-draw=summary]').click()");
+  await waitFor(() => evaluate(`(() => {
+    const s=${shadowExpr};
+    const sel=s.querySelector('[data-share-period]');
+    if(!sel || !s.querySelectorAll('[data-share-pick]').length)return false;
+    const target=Array.from(sel.options).find(o=>o.value.startsWith('period:') && Number(o.value.split(':')[1])>Date.now()-3*86400000);
+    if(target && sel.value!==target.value){sel.value=target.value;sel.dispatchEvent(new Event('change'));return false;}
+    return !!s.querySelector('[data-share-pick="tiny-summary"]') && !s.querySelector('[data-share-save]').disabled;
+  })()`), "测试活动期勾选列表",15000);
+  const checkedShare = await evaluate(`(() => {
+    const shadow = document.querySelector('#yjcm-stargazer-root').shadowRoot;
+    return {
+      options: shadow.querySelector('[data-share-period]').options.length,
+      keys: [...shadow.querySelectorAll('[data-share-pick]')].map(input=>input.dataset.sharePick),
+      selected: [...shadow.querySelectorAll('[data-share-pick]:checked')].map(input=>input.dataset.sharePick),
+      inside: shadow.querySelector('.draw-share-modal').scrollWidth <= shadow.querySelector('.draw-share-modal').clientWidth+1,
+      clean: !shadow.querySelector('[data-share-basis]') && !shadow.querySelector('.draw-share-modal').textContent.includes("概率"),
+      status: shadow.querySelector('.draw-share-status').textContent,
+      canvasBytes: shadow.querySelector('.draw-share-preview canvas').toDataURL('image/png').length,
+    };
+  })()`);
+
+  assert.ok(checkedShare.inside && checkedShare.clean);
+  assert.ok(!checkedShare.keys.some(k=>k==="resource-browser-test"||k==="general-recruit-browser-test"));
+  assert.ok(!checkedShare.selected.includes("tiny-summary") && checkedShare.selected.includes("pray-browser-test"));
+  console.log("分享默认勾选",checkedShare.selected);
+  await snapLedger("period-mobile");
+  const toggleTiny = async () => {
+    const old = await evaluate(`(() => {
+      const s=${shadowExpr};
+      const bytes=s.querySelector('.draw-share-preview canvas').toDataURL().length;
+      s.querySelector('[data-share-pick="tiny-summary"]').click();
+      return bytes;
+    })()`);
+    await waitFor(()=>evaluate(`(() => {
+      const s=${shadowExpr};
+      return !s.querySelector('[data-share-save]').disabled && s.querySelector('.draw-share-preview canvas').toDataURL().length!==${old};
+    })()`),"勾选刷新战绩图",12000);
+  };
+  await toggleTiny();
+
+  await snapLedger("period-checked");
+  if (previewDir) {
+    const png = await evaluate(shadowExpr+".querySelector('.draw-share-preview canvas').toDataURL('image/png')");
+    await writeFile(join(previewDir,"period-checked-card.png"),Buffer.from(png.split(",")[1],"base64"));
+  }
+  await toggleTiny();
+  await send("Emulation.setDeviceMetricsOverride",{width:1440,height:720,deviceScaleFactor:1,mobile:false});
+  await evaluate(shadowExpr+".querySelector('[data-theme-choice=dark]').click()");
+  await waitFor(()=>evaluate(`(() => {
+    const s=${shadowExpr}, m=s.querySelector('.draw-share-modal');
+    return !s.querySelector('[data-share-save]').disabled && m.scrollWidth<=m.clientWidth+1 && s.querySelector('[data-share-picks]').offsetWidth>0;
+  })()`),"桌面暗金分享",12000);
+  await snapLedger("period-desktop-dark");
+  if(previewDir){
+    const png=await evaluate(shadowExpr+".querySelector('.draw-share-preview canvas').toDataURL()");
+    await writeFile(join(previewDir,"period-dark.png"),Buffer.from(png.split(",")[1],"base64"));
+  }
+  await send("Emulation.setDeviceMetricsOverride",{width:390,height:720,deviceScaleFactor:1,mobile:false});
+  await evaluate(shadowExpr+".querySelector('[data-share-close]').click()");
   await selectDrawCategory("jade-box");
   await waitFor(
     () =>
@@ -1288,6 +1588,18 @@ async function runBrowserChecks() {
       button?.click();
       return !!button;
     })()`);
+  await selectDrawCategory("recruit");
+  for (const pity of [100,120]) {
+    assert.ok(await clickPool(pity+"档测试池"));
+    await waitFor(() => evaluate(`(() => {
+      const main = document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.draw-main');
+      return main.textContent.includes('保底参考 100/${pity} 抽') &&
+        main.textContent.includes('${pity===100?"保底战神":"稳健发挥"}');
+    })()`), pity+"档纳贤保底");
+  }
+  console.log("纳贤：同为第100抽出货，100池D档、120池C档，进度条分母正确");
+  await selectDrawCategory("jade-box");
+  await waitFor(() => evaluate("document.querySelector('#yjcm-stargazer-root').shadowRoot.querySelector('.draw-pools').textContent.includes('冥赵云礼盒')"), "返回宝玉盒子池");
   assert.ok(await clickPool("冥赵云礼盒"), "找不到宝玉盒子池");
   await waitFor(
     () =>
@@ -2020,7 +2332,7 @@ async function runBrowserChecks() {
   await delay(600);
   const overlayCleared = await evaluate(`(() => {
     const host = document.querySelector("#yjcm-stargazer-2v2-avatars");
-    return !host || host.hidden || !host.shadowRoot.querySelector(".label");
+    return !host || (host.hidden && getComputedStyle(host).display === "none");
   })()`);
   check(overlayCleared, "离开选将后头像覆盖层未清理", "390×720", "2v2-avatars");
   // 1280px 实机比例 + 五行长将名：榜单内部名字必须完整，不能只测外框。
@@ -2841,7 +3153,7 @@ async function runBrowserChecks() {
   await delay(600);
   const sharedCleared = await evaluate(`(() => {
     const host = document.querySelector('#yjcm-stargazer-2v2-avatars');
-    return !host || host.hidden || !host.shadowRoot.querySelector('.label');
+    return !host || (host.hidden && getComputedStyle(host).display === "none");
   })()`);
   check(sharedCleared, "离开共用将框后覆盖层未清理", "1280×720", "2v2-shared");
   // 外壳页：用于验证外层挂载与 top layer。

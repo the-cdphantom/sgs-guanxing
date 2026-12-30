@@ -1,6 +1,8 @@
 import { createDrawShare } from "./draw-share-card.mjs";
-import { canShareSinglePool } from "../draw-ledger/luck-rating.mjs";
+import { rateSinglePool } from "../draw-ledger/luck-rating.mjs";
 import { FAMILIES } from "../draw-ledger/catalog.mjs";
+import { artType, badgeLetter, createDrawArt, depthReference, depthTone, drawDepth, poolArtId } from "./draw-art.mjs";
+import { createRankView, RANK_CSS } from "./rank-view.mjs";
 
 export const DRAW_CATEGORIES = Object.freeze([
   { key: "recruit", label: "纳贤" },
@@ -41,7 +43,18 @@ export function poolCategory(pool) {
 const categoryLabel = (key) =>
   DRAW_CATEGORIES.find((entry) => entry.key === key)?.label || "其他活动";
 
-export const DRAW_CSS = `.draw-ledger{display:grid;gap:12px;min-width:0;font-size:13px}.draw-categories{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--yjcm-stargazer-border);padding-bottom:8px}.draw-categories button{padding:7px 11px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--yjcm-stargazer-muted);font-size:12px}.draw-categories button[aria-selected="true"]{background:var(--yjcm-stargazer-tag);border-color:var(--yjcm-stargazer-goldBorder);color:var(--yjcm-stargazer-accent)}.draw-categories button:focus-visible{outline:2px solid var(--yjcm-stargazer-accent);outline-offset:2px}.draw-category-select{display:none;width:100%;padding:8px 10px;border:1px solid var(--yjcm-stargazer-border);border-radius:7px;background:var(--yjcm-stargazer-input);color:var(--yjcm-stargazer-text);font:inherit}.draw-status{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--yjcm-stargazer-muted);font-size:12px}.draw-status .dot{width:7px;height:7px;border-radius:50%;background:var(--yjcm-stargazer-accent)}.draw-status .dot.waiting{background:var(--yjcm-stargazer-warning)}.draw-status .dot.unsupported{background:var(--yjcm-stargazer-bad)}.draw-actions{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}.draw-share-button{margin-top:10px;padding:5px 10px;border:1px solid var(--yjcm-stargazer-goldBorder);border-radius:7px;background:var(--yjcm-stargazer-button);color:var(--yjcm-stargazer-accent);font-size:12px;cursor:pointer}.draw-body{display:grid;grid-template-columns:minmax(180px,260px) minmax(0,1fr);gap:12px;min-height:0}.draw-pools{display:flex;flex-direction:column;gap:10px;min-width:0;max-height:min(62vh,680px);overflow:auto;padding-right:2px}.draw-group-title{font-size:11px;color:var(--yjcm-stargazer-muted);padding:4px 2px;border-bottom:1px solid var(--yjcm-stargazer-border);margin-top:2px}.draw-pool{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;padding:7px 9px;border:1px solid var(--yjcm-stargazer-border);border-radius:8px;background:var(--yjcm-stargazer-card);color:var(--yjcm-stargazer-text);cursor:pointer}.draw-pool:hover{background:var(--yjcm-stargazer-hover)}.draw-pool[aria-pressed="true"]{border-color:var(--yjcm-stargazer-goldBorder);box-shadow:0 0 0 1px var(--yjcm-stargazer-goldBorder)}.draw-pool b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.draw-pool small{font-size:11px;color:var(--yjcm-stargazer-muted)}.draw-main{min-width:0;display:flex;flex-direction:column;gap:12px}.draw-card{border:1px solid var(--yjcm-stargazer-border);border-radius:10px;background:var(--yjcm-stargazer-card);padding:12px 14px;min-width:0}.draw-card h3{margin:0 0 6px;font-size:16px}.draw-card h4{margin:10px 0 6px;font-size:13px}.draw-meta{font-size:12px;color:var(--yjcm-stargazer-muted);line-height:1.8}.draw-note{font-size:11px;color:var(--yjcm-stargazer-muted);line-height:1.7;margin-top:6px}.draw-stats{display:flex;gap:18px;flex-wrap:wrap;margin:8px 0}.draw-stats div{min-width:78px}.draw-stats b{display:block;font-size:20px;color:var(--yjcm-stargazer-accent)}.draw-stats small{font-size:11px;color:var(--yjcm-stargazer-muted)}.draw-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.draw-hit{display:flex;justify-content:space-between;gap:10px;padding:6px 8px;border-left:3px solid var(--yjcm-stargazer-goldBorder);background:var(--yjcm-stargazer-tag);border-radius:0 6px 6px 0}.draw-hit b{color:var(--yjcm-stargazer-accent)}.draw-hit small{display:block;color:var(--yjcm-stargazer-muted);font-size:11px}.draw-batch{border:1px solid var(--yjcm-stargazer-border);border-radius:8px;padding:8px 10px;margin:6px 0}.draw-batch-head{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--yjcm-stargazer-muted)}.draw-batch-head b{color:var(--yjcm-stargazer-text)}.draw-items{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:5px;font-size:12px}.draw-items span{color:var(--yjcm-stargazer-text)}.draw-items .key{color:var(--yjcm-stargazer-accent);font-weight:600}.draw-prob{display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:6px}.draw-prob-head,.draw-prob-row{display:grid;grid-template-columns:minmax(120px,1.5fr) repeat(3,minmax(70px,.7fr));gap:8px;padding:4px 7px;border-radius:4px}.draw-prob-head{color:var(--yjcm-stargazer-muted);font-size:11px;border-bottom:1px solid var(--yjcm-stargazer-border)}.draw-prob-row:nth-child(even){background:var(--yjcm-stargazer-tag)}.draw-prob-row span:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}.draw-keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:5px 12px;max-height:240px;overflow:auto;margin-top:6px}.draw-key{display:flex;align-items:center;gap:6px;font-size:12px;min-width:0}.draw-key label{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0;flex:1;cursor:pointer}.draw-key span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.draw-key .draw-min{flex-basis:100%;margin-left:17px;font-size:10px;color:var(--yjcm-stargazer-muted);white-space:nowrap}.draw-key button{font-size:11px;padding:2px 6px}.draw-pager{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--yjcm-stargazer-muted)}.draw-empty{padding:24px;border:1px dashed var(--yjcm-stargazer-border);border-radius:10px;color:var(--yjcm-stargazer-muted);line-height:1.9}.draw-clear{background:transparent;color:var(--yjcm-stargazer-bad);border-color:var(--yjcm-stargazer-bad)}.draw-error{color:var(--yjcm-stargazer-bad);font-size:12px}.draw-loading{color:var(--yjcm-stargazer-muted);padding:12px}@media(max-width:760px){.draw-body{grid-template-columns:1fr}.draw-pools{max-height:220px}.draw-actions{width:100%;margin-left:0}.draw-categories{display:none}.draw-category-select{display:block}.draw-prob-head,.draw-prob-row{grid-template-columns:minmax(96px,1.4fr) repeat(3,minmax(52px,.7fr));gap:4px;font-size:11px}}`;
+export const DRAW_CSS = `.draw-ledger,.draw-share-modal,.draw-art-dialog{--paper:#fffcf5;--wash:#f8f1e4;--base:#f3eadb;--line:#dfd1b8;--gold:#b08846;--ink:#2a2118;--muted:#766654;--seal:#b43b2b;--accent:#b43b2b;--accentInk:#fff9f0;--early:#2e6476;--mid:#a67c37;--late:#b43b2b;--serif:"Noto Serif SC","Songti SC","STSong",SimSun,serif;color:var(--ink);font:13px/1.6 "PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+:host([data-theme=dark]) .draw-ledger,.draw-share-modal[data-tone=dark],:host([data-theme=dark]) .draw-art-dialog{--paper:#1a1510;--wash:#221b14;--base:#2a2218;--line:#493a28;--gold:#9c793b;--ink:#f3e8d4;--muted:#b8a68e;--seal:#bf4130;--accent:#dfb665;--accentInk:#1b1308;--early:#5694a4;--mid:#d9a44a;--late:#cb5947}
+.draw-ledger{display:grid;gap:12px;min-width:0;padding:12px;background:var(--paper);border:1px solid var(--gold);border-radius:9px;box-shadow:inset 0 0 0 3px var(--base),inset 0 0 0 4px var(--line)}
+.draw-ledger button,.draw-share-modal button,.draw-art-dialog button{border:1px solid var(--line)!important;background:var(--wash)!important;color:var(--ink)!important;border-radius:6px;padding:6px 10px;font-size:12px;white-space:normal}
+.draw-ledger button:hover,.draw-share-modal button:hover{border-color:var(--gold)!important}.draw-ledger button:focus-visible,.draw-share-modal button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.draw-ledger .draw-primary,.draw-share-modal .draw-primary{background:var(--seal)!important;border-color:var(--seal)!important;color:#fff9f0!important;font-weight:700}
+.draw-ledger small,.draw-share-modal small{color:var(--muted)}.draw-ledger input,.draw-ledger select,.draw-share-modal input,.draw-share-modal select{accent-color:var(--seal);background:var(--paper);color:var(--ink);border-color:var(--line);min-width:0}
+.draw-status,.draw-actions,.draw-title,.draw-badges,.draw-section-head,.draw-batch-head,.draw-pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.draw-status{border-bottom:1px solid var(--line);padding-bottom:10px}.draw-title{font:700 18px var(--serif)}.draw-brand,.draw-seal{display:grid;place-items:center;background:var(--seal);color:#fff9f0;border-radius:6px;border:2px double #fff9f0aa;font:700 16px var(--serif);width:32px;height:32px;flex:none}.draw-capture{display:flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--line);border-radius:20px;background:var(--wash);font-size:11px;color:var(--muted)}.dot{width:7px;height:7px;border-radius:50%;background:var(--early)}.dot.waiting{background:var(--mid)}.dot.unsupported{background:var(--late)}.draw-actions{margin-left:auto}.draw-actions .draw-clear{color:var(--seal)!important}.draw-status .extra{color:var(--muted);font-size:11px}
+.draw-categories{display:flex;flex-wrap:wrap;gap:3px;border-bottom:1px solid var(--line);padding-bottom:5px}.draw-ledger .draw-categories button{background:transparent!important;border-color:transparent!important;color:var(--muted)!important;border-radius:0;padding:5px 8px}.draw-ledger .draw-categories [aria-selected=true]{border-bottom:2px solid var(--accent)!important;color:var(--accent)!important;font-weight:700}.draw-category-select{display:none;width:100%}.draw-body{display:grid;grid-template-columns:minmax(170px,24%) minmax(0,1fr);gap:12px;align-items:start}.draw-pools,.draw-main{min-width:0;display:flex;flex-direction:column;gap:9px}.draw-main{container-type:inline-size}.draw-pools{max-height:65vh;overflow:auto;padding:2px}.draw-group-title{font-size:11px;color:var(--muted);border-bottom:1px dashed var(--line);padding:5px 1px}.draw-ledger .draw-pool{display:flex;align-items:center;gap:8px;text-align:left;padding:8px;width:100%;min-width:0}.draw-ledger .draw-pool[aria-pressed=true]{background:var(--paper)!important;border-color:var(--gold)!important;box-shadow:inset 3px 0 var(--seal)}.draw-pool-info{min-width:0;flex:1}.draw-pool b{display:block;overflow-wrap:anywhere;font-size:13px}.draw-badges{gap:4px;margin-top:4px}.draw-pill{border:1px solid var(--line);border-radius:4px;background:var(--paper);padding:1px 5px;font-size:10px;color:var(--muted)}.draw-pill.gold{color:var(--mid);border-color:var(--gold)}.draw-rail-tip{padding:8px;border:1px dashed var(--line);background:var(--wash);border-radius:6px;font-size:11px;color:var(--muted)}
+.draw-card{position:relative;background:var(--wash);border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}.draw-card h3{font:700 15px/1.4 var(--serif);margin:0 0 8px;color:var(--ink)}.draw-card:not(.draw-hero)>h3:before,.draw-section-head h3:before{content:"";display:inline-block;width:4px;height:14px;background:var(--seal);border-radius:3px;margin-right:7px;vertical-align:middle}.draw-hero{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(185px,.9fr);gap:12px;align-items:center;background:var(--paper);border-color:var(--gold);box-shadow:inset 0 0 0 3px var(--base),inset 0 0 0 4px var(--line);overflow:hidden}.draw-hero-left,.draw-luck{position:relative;min-width:0}.draw-splash{position:absolute;inset:0;pointer-events:none;overflow:hidden}.draw-splash img{position:absolute;right:0;top:0;width:70%;height:100%;object-fit:cover;object-position:center 20%;opacity:.18;mask-image:linear-gradient(90deg,transparent,#000 45%,#000 80%,transparent)}.draw-hero-head{display:flex;align-items:center;gap:9px;margin-bottom:8px}.draw-hero-head h3{font-size:19px;margin:3px 0;overflow-wrap:anywhere}.draw-meta,.draw-note{font-size:11px;color:var(--muted);line-height:1.6}.draw-note{margin:7px 0 0}.draw-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.draw-stats div{padding:7px;border:1px solid var(--line);background:var(--paper);border-radius:6px;overflow-wrap:anywhere;min-width:0}.draw-stats b{display:block;font:700 18px/1.3 var(--serif);color:var(--accent)}.draw-stats small{display:block;font-size:10px}.draw-luck{border:1px solid var(--gold);background:var(--paper);border-radius:8px;padding:10px;display:grid;gap:8px}.draw-luck-head{display:flex;gap:8px;align-items:center}.draw-luck-head div{min-width:0}.draw-seal{width:42px;height:42px;font-size:16px}.draw-luck-title{font:700 17px var(--serif);overflow-wrap:anywhere}.draw-tier{margin-left:auto}.draw-rail{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}.draw-rail span{border:1px solid var(--line);border-radius:4px;text-align:center;font-weight:bold;color:var(--muted)}.draw-rail .active{color:#fff9f0;background:var(--seal);border-color:var(--seal)}
+.draw-thumb{position:relative;display:inline-grid;place-items:center;width:var(--size,40px);height:var(--size,40px);border:1px solid var(--gold);border-radius:6px;background:var(--base);color:var(--accent)!important;font:700 18px var(--serif);flex:none;overflow:hidden;vertical-align:middle}.draw-thumb:before{content:attr(data-letter)}.draw-thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.draw-thumb[data-art-preview]{cursor:pointer}.draw-thumb:focus-visible{outline:2px solid var(--accent)}.draw-qty,.draw-type{position:absolute;bottom:1px;right:1px;background:#211b14e8;color:#fff9f0;font:700 9px/1.3 sans-serif;padding:1px 3px;border-radius:3px;max-width:100%}.draw-type{bottom:auto;right:auto;top:1px;left:1px;background:var(--seal);font-size:9px}.draw-list{list-style:none;margin:0;padding:0;display:grid;gap:7px}.draw-hit{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(100px,.8fr);align-items:center;gap:9px;padding:8px;border:1px solid var(--line);background:var(--paper);border-radius:6px}.draw-hit b,.draw-hit small{display:block;overflow-wrap:anywhere}.draw-hit small{font-size:11px}.draw-progress{height:10px;background:var(--base);border:1px solid var(--line);border-radius:5px;overflow:hidden}.draw-progress i{display:block;height:100%;background:var(--early);border-radius:4px}.draw-progress i.mid{background:var(--mid)}.draw-progress i.late{background:var(--late)}.draw-depth-note{margin-top:4px;text-align:right;color:var(--muted);font-size:10px}.draw-section-head{justify-content:space-between;margin-bottom:6px}.draw-section-head h3{margin:0}.draw-filter{display:flex;gap:3px}.draw-filter [aria-pressed=true]{color:var(--accent)!important;border-color:var(--gold)!important}
+.draw-batch{background:var(--paper);border:1px solid var(--line);border-radius:7px;margin:7px 0;padding:9px}.draw-batch-head{justify-content:space-between;font-size:12px;color:var(--muted)}.draw-batch-head b{color:var(--ink)}.draw-items{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}.draw-items>span{display:inline-flex;align-items:center;gap:6px;padding:5px;border:1px solid var(--line);border-radius:6px;background:var(--wash);min-width:0;max-width:100%;font-size:12px;overflow-wrap:anywhere}.draw-items>span.key{border-color:var(--seal);color:var(--accent);font-weight:700}.draw-convert{display:flex;align-items:center;gap:4px;font-size:10px;color:var(--muted)}.draw-key .draw-thumb,.draw-convert .draw-thumb{font-size:12px}.draw-keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:6px;max-height:240px;overflow:auto;margin-top:6px}.draw-key{display:flex;align-items:center;gap:4px;padding:5px;background:var(--paper);border-radius:5px;border:1px solid var(--line);font-size:11px;min-width:0}.draw-key label{display:flex;flex:1;flex-wrap:wrap;gap:5px;min-width:0}.draw-key .draw-min{flex-basis:100%;font-size:10px}.draw-key button{padding:2px 5px}.draw-prob{display:grid;gap:3px;font-size:12px}.draw-prob-head,.draw-prob-row{display:grid;grid-template-columns:minmax(85px,1.5fr) repeat(3,minmax(46px,.7fr));align-items:center;gap:5px;padding:4px;border-bottom:1px solid var(--line)}.draw-prob-row span:not(:first-child){text-align:right}.draw-prob-row span:first-child{display:flex;align-items:center;gap:4px}.draw-pager{justify-content:flex-end;font-size:12px;color:var(--muted)}.draw-empty,.draw-loading{padding:14px;color:var(--muted);overflow-wrap:anywhere}.draw-error{color:var(--late);margin:0}.draw-art-dialog{max-width:min(90vw,740px);max-height:90vh;background:var(--paper);border:1px solid var(--gold);border-radius:8px;padding:10px}.draw-art-dialog::backdrop{background:#100c08cc}.draw-art-dialog img{display:block;max-height:72vh;max-width:100%;object-fit:contain;margin:auto}.draw-art-dialog .draw-thumb{display:grid;width:100%;height:auto;min-height:80px;font-size:40px}
+@container(max-width:560px){.draw-hero{grid-template-columns:1fr}.draw-hit{grid-template-columns:auto minmax(0,1fr)}.draw-hit-depth{grid-column:1/-1}}@media(max-width:760px){.draw-body{grid-template-columns:1fr}.draw-categories{display:none}.draw-category-select{display:block}.draw-actions{margin-left:0}.draw-pools{max-height:210px}.draw-ledger{padding:8px}.draw-stats b{font-size:16px}.draw-prob-head,.draw-prob-row{font-size:10px}.draw-hero{grid-template-columns:1fr}}${RANK_CSS}`;
 
 const familyName = (family) => FAMILIES[family] || "抽奖";
 const percent = (rate) => `${(Number(rate) * 100).toFixed(1)}%`;
@@ -149,7 +162,7 @@ const captureLabel = {
   unsupported: "还没连上游戏（刷新一下游戏试试）",
 };
 
-export function createDrawLedgerView({ document, ledger, download }) {
+export function createDrawLedgerView({ document, ledger, download, rankLedger }) {
   let root = null,
     share = null,
     container = null,
@@ -171,9 +184,20 @@ export function createDrawLedgerView({ document, ledger, download }) {
     error = "",
     token = 0,
     historyPage = 0,
+    keyOnly = false,
+    artwork = {},
+    highlights = {},
+    highlightsRevision = null,
+    highlightsCategory = "",
+    art = createDrawArt(document),
+    artToken = 0,
     settingsOpen = false,
     clearStep = 0,
-    dirty = true;
+    dirty = true,
+    shown = false,
+    rankOpen = false,
+    rankView,
+    unsubscribeRank = null;
 
   function restoreScroll(fn) {
     const scroll = container?.scrollTop;
@@ -181,8 +205,24 @@ export function createDrawLedgerView({ document, ledger, download }) {
     if (container && scroll != null) container.scrollTop = scroll;
   }
 
-  function openShare(initialMode) {
+  async function openShare(initialMode) {
     if (!share) return;
+    if (rankOpen && dirty) {
+      const my = ++token;
+      const epoch = rankLedger.getState().accountEpoch;
+      try {
+        const latest = await ledger.listPools();
+        if (!shown || my !== token || epoch !== rankLedger.getState().accountEpoch) return;
+        pools = latest;
+      } catch {
+        if (shown && my === token) {
+          const message = root.querySelector(".draw-error");
+          message.textContent = "抽卡记录读取失败，请重试。";
+          message.hidden = false;
+        }
+        return;
+      }
+    }
     void share.open({
       detail,
       selectedPool: pools.find((pool) => pool.key === selected) || null,
@@ -195,12 +235,17 @@ export function createDrawLedgerView({ document, ledger, download }) {
     root = document.createElement("section");
     root.className = "draw-ledger";
     root.setAttribute("aria-label", "抽卡记录");
-    root.innerHTML = `<div class="draw-status"><span class="dot"></span><span class="capture"></span><span class="extra"></span><span class="draw-actions"><button type="button" data-draw="summary">本期总结</button><button type="button" data-draw="export">导出记录</button><button type="button" data-draw="clear" class="draw-clear">清空记录</button></span></div><p class="draw-error" hidden></p><div class="draw-categories" role="tablist" aria-label="活动大类">${DRAW_CATEGORIES.map((entry) => `<button type="button" role="tab" data-draw-category="${entry.key}" aria-selected="false">${entry.label}</button>`).join("")}</div><select class="draw-category-select" aria-label="活动大类">${DRAW_CATEGORIES.map((entry) => `<option value="${entry.key}">${entry.label}</option>`).join("")}</select><div class="draw-body"><aside class="draw-pools" aria-label="抽卡池"></aside><div class="draw-main"></div></div>`;
+    const entries = rankLedger ? [{ key: "rank", label: "帅点记录" }, ...DRAW_CATEGORIES] : DRAW_CATEGORIES;
+    root.innerHTML = `<div class="draw-status"><div class="draw-title"><span class="draw-brand">观</span>观星问计 · 抽卡手卷</div><span class="draw-capture"><span class="dot"></span><span class="capture"></span></span><span class="extra"></span><span class="draw-actions"><button type="button" class="draw-primary" data-draw="summary">本期活动总结</button><button type="button" data-draw="export">导出记录</button><button type="button" data-draw="clear" class="draw-clear">清空记录</button></span></div><p class="draw-error" hidden></p><div class="draw-categories" role="tablist" aria-label="活动大类">${entries.map((entry) => `<button type="button" role="tab" data-draw-category="${entry.key}" aria-selected="false">${entry.label}</button>`).join("")}</div><select class="draw-category-select" aria-label="活动大类">${entries.map((entry) => `<option value="${entry.key}">${entry.label}</option>`).join("")}</select><div class="draw-body"><aside class="draw-pools" aria-label="抽卡池"></aside><div class="draw-main"></div></div><section class="draw-rank" hidden><div class="draw-rank-body" data-rank-body></div></section>`;
+    rankView = rankLedger && createRankView({root, document, rankLedger, download, formatDrawTime});
     share = createDrawShare({
       document,
       container: root,
       ledger,
       pools,
+      art,
+      getArtwork: () => artwork,
+      rankLedger,
     });
     categoryTabs = root.querySelector(".draw-categories");
     categorySelect = root.querySelector(".draw-category-select");
@@ -240,10 +285,12 @@ export function createDrawLedgerView({ document, ledger, download }) {
     if (root?.isConnected && root.parentNode === container) return;
     share?.destroy();
     share = null;
+    rankView?.hide();
     root?.remove();
     if (container) container.replaceChildren();
     clearStep = 0;
     settingsOpen = false;
+    rankOpen = false;
     shell();
     dirty = true;
   }
@@ -255,7 +302,83 @@ export function createDrawLedgerView({ document, ledger, download }) {
     return node;
   }
 
+  function thumb(id, name, size, quantity, type, zoom = false) {
+    const node = element("span", "draw-thumb");
+    node.style.setProperty("--size", size + "px");
+    node.setAttribute("aria-label", name || "奖品");
+    node.dataset.artId = String(id ?? "");
+    // The CSS fallback letter is presentation only, so it does not alter names.
+    node.dataset.letter = badgeLetter(name);
+    art.mount(node, artwork[id]?.icon);
+    if (quantity != null) node.append(element("span", "draw-qty", "×" + quantity));
+    if (type) node.append(element("span", "draw-type", type));
+    if (zoom && artwork[id]?.preview) {
+      node.dataset.artPreview = "true";
+      node.tabIndex = 0;
+      node.setAttribute("role", "button");
+      node.title = "查看完整立绘";
+      node.onclick = () => previewArt(id, name);
+      node.onkeydown = event => {
+        if (["Enter", " "].includes(event.key)) { event.preventDefault(); node.click(); }
+      };
+    }
+    return node;
+  }
+
+  function previewArt(id, name) {
+    root.querySelector(".draw-art-dialog")?.remove();
+    const dialog = element("dialog", "draw-art-dialog");
+    const image = element("div");
+    image.append(thumb(null, name, 70));
+    const close = element("button", null, "关闭");
+    close.onclick = () => dialog.close();
+    dialog.append(element("h3", null, name), image, close);
+    dialog.addEventListener("keydown", event => event.stopPropagation());
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    root.append(dialog);
+    dialog.showModal();
+    void art.load(artwork[id]?.preview).then(img => {
+      if (!img || !dialog.isConnected) return;
+      const copy = element("img");
+      copy.alt = name;
+      copy.src = img.src;
+      image.replaceChildren(copy);
+    });
+  }
+
+  function activePoolArt(pool) {
+    return poolArtId(pool, artwork, highlights[pool.key]?.prizes || pool.keyRules?.prizes);
+  }
+
+  function refreshArtwork() {
+    const my = ++artToken;
+    if (pools.length && ledger.getArtwork) void Promise.resolve(ledger.getArtwork()).then(value => {
+      if (my !== artToken || !shown || !root?.isConnected) return;
+      if (!value || artwork === value) return;
+      artwork = value;
+      render();
+    }).catch(() => {});
+  }
+
+  function refreshHighlights() {
+    if (highlightsRevision === state.revision && highlightsCategory === category) return;
+    const my = token;
+    const group = category, revision = state.revision;
+    const keys = categoryPools().map(pool => pool.key);
+    if (keys.length && ledger.poolHighlights) void ledger.poolHighlights(keys).then(value => {
+      if (my !== token || !shown || !root?.isConnected) return;
+      highlights = { ...highlights, ...value };
+      highlightsRevision = revision;
+      highlightsCategory = group;
+      renderPools();
+    }).catch(() => {});
+  }
+
   function renderStatus() {
+    for (const node of root.querySelectorAll('.draw-capture:not([data-rank-badge]),.extra,[data-draw="clear"],[data-draw="export"]'))
+      node.hidden = rankOpen;
+    root.querySelector(".draw-title").lastChild.textContent = rankOpen ? "观星问计 · 帅点记录" : "观星问计 · 抽卡手卷";
+    root.querySelector('[data-draw=summary]').textContent = rankOpen ? "分享本期战报" : "本期活动总结";
     const capture = root.querySelector(".capture");
     const dot = root.querySelector(".dot");
     capture.textContent = captureLabel[state.capture] || "正在准备";
@@ -266,7 +389,7 @@ export function createDrawLedgerView({ document, ledger, download }) {
     if (state.error) extras.push(state.error);
     root.querySelector(".extra").textContent = extras.join(" · ");
     const errorNode = root.querySelector(".draw-error");
-    errorNode.hidden = !error;
+    errorNode.hidden = rankOpen || !error;
     errorNode.textContent = error;
     const clear = root.querySelector('[data-draw="clear"]');
     clear.textContent =
@@ -300,7 +423,7 @@ export function createDrawLedgerView({ document, ledger, download }) {
           "draw-loading",
           loading
             ? "正在读取抽卡记录…"
-            : `「${categoryLabel(category)}」还没有记录。正常抽奖发奖后会自动记下来；记录只存在你这台电脑里，不读账号也不会替你抽。`,
+            : `「${categoryLabel(category)}」还没有记录。正常抽奖发奖后会自动记下来；记录只存在你这台电脑里，不会替你抽。`,
         ),
       );
       return;
@@ -312,18 +435,22 @@ export function createDrawLedgerView({ document, ledger, download }) {
         button.type = "button";
         button.dataset.poolKey = pool.key;
         button.setAttribute("aria-pressed", String(pool.key === selected));
-        button.append(element("b", null, pool.name));
-        button.append(
-          element(
-            "small",
-            null,
-            `${poolCountText(pool)} · ${pool.batchCount} 次 · ${formatDrawTime(pool.lastAt)}`,
-          ),
-        );
+        const info = element("span", "draw-pool-info");
+        info.append(element("b", null, pool.name));
+        const badges = element("span", "draw-badges");
+        badges.append(element("span", "draw-pill", poolCountText(pool)));
+        if (isRecruitPool(pool)) badges.append(element("span", "draw-pill",
+          depthReference(pool) ? depthReference(pool) + " 抽保底" : "保底待核实"));
+        const count = highlights[pool.key]?.count;
+        badges.append(element("span", "draw-pill gold", count == null
+          ? `${pool.batchCount} 批` : `出货 ${count} 次`));
+        info.append(badges);
+        button.append(thumb(activePoolArt(pool), pool.name, 46), info);
         button.addEventListener("click", () => selectPool(pool.key));
         list.append(button);
       }
     }
+    list.append(element("div", "draw-rail-tip", "记录仅保存在本机。按活动分类及时间查阅，点击主推头像可查看可用立绘。"));
   }
 
   function resourceProbabilityCard(stats) {
@@ -349,7 +476,7 @@ export function createDrawLedgerView({ document, ledger, download }) {
     table.append(head);
     for (const item of stats.items) {
       const row = element("div", "draw-prob-row");
-      row.append(element("span", null, item.name));
+      const name = element("span", null, item.name); name.prepend(thumb(item.id, item.name, 24)); row.append(name);
       row.append(element("span", null, String(item.quantity)));
       row.append(element("span", null, String(item.hits)));
       row.append(
@@ -371,8 +498,6 @@ export function createDrawLedgerView({ document, ledger, download }) {
       const key = [
         item.id,
         item.replacedId ?? "",
-        item.replacedName ?? "",
-        item.replacedKey ? "1" : "0",
       ].join("|");
       const row = rows.get(key);
       if (row) {
@@ -381,6 +506,7 @@ export function createDrawLedgerView({ document, ledger, download }) {
           (Number(row.replacedQuantity) || 0) +
           (Number(item.replacedQuantity) || 0);
         row.key = Boolean(row.key || item.key);
+        row.replacedKey = Boolean(row.replacedKey || item.replacedKey);
       } else
         rows.set(key, {
           ...item,
@@ -391,14 +517,15 @@ export function createDrawLedgerView({ document, ledger, download }) {
     return [...rows.values()];
   }
 
-  function renderDetail() {    const main = root.querySelector(".draw-main");
+  function renderDetail() {
+    const main = root.querySelector(".draw-main");
     main.replaceChildren();
     if (!selected) {
       main.append(
         element(
           "div",
           "draw-empty",
-          `「${categoryLabel(category)}」还没有记录。正常抽奖发奖后会自动记下来；记录只存在你这台电脑里，不读账号也不会替你抽。`,
+          `「${categoryLabel(category)}」还没有记录。正常抽奖发奖后会自动记下来；记录只存在你这台电脑里，不会替你抽。`,
         ),
       );
       return;
@@ -412,15 +539,37 @@ export function createDrawLedgerView({ document, ledger, download }) {
       return;
     }
     const pool = detail.pool;
-    const card = element("div", "draw-card");
-    card.append(element("h3", null, pool.name));
-    card.append(
+    const card = element("div", "draw-card draw-hero");
+    const hero = element("div", "draw-hero-left");
+    const header = element("div", "draw-hero-head");
+    const title = element("div");
+    const artId = poolArtId(pool, artwork, [...(pool.keyRules?.prizes || []), ...detail.keyHits.map(hit => hit.id)]);
+    const splashId = artwork[artId]?.preview ? artId : (pool.keyRules?.prizes || []).find(id => artwork[id]?.preview);
+    const splash = element("div", "draw-splash");
+    art.mount(splash, artwork[splashId]?.preview);
+    card.append(splash);
+    title.append(
       element(
         "div",
         "draw-meta",
         `${familyName(pool.family)} · ${detailPeriod(pool)}`,
       ),
     );
+    title.append(element("h3", null, pool.name));
+    const portrait = thumb(artId, pool.name, 54, null, null, true);
+    if (splashId && splashId !== artId) {
+      portrait.dataset.artPreview = "true";
+      portrait.tabIndex = 0;
+      portrait.setAttribute("role", "button");
+      portrait.title = "查看完整立绘";
+      portrait.onclick = () => previewArt(splashId, pool.name);
+      portrait.onkeydown = event => {
+        if (["Enter", " "].includes(event.key)) { event.preventDefault(); portrait.click(); }
+      };
+    }
+    header.append(portrait, title);
+    hero.append(header);
+    card.append(hero);
     const jade = isJadeBox(pool.family);
     const resource = isResourceBox(pool.family);
     const recruit = isRecruitPool(pool);
@@ -468,14 +617,17 @@ export function createDrawLedgerView({ document, ledger, download }) {
               [pool.totalDraws, "共记录抽数"],
               [pool.batchCount, "抽奖次数"],
             ];
+    if (statPairs.length < 3) statPairs.push([
+      new Set(detail.keyHits.map(hit => hit.batchId)).size, "关键出货批次",
+    ]);
     for (const [value, label] of statPairs) {
       const item = element("div");
       item.append(element("b", null, String(value)));
       item.append(element("small", null, label));
       stats.append(item);
     }
-    card.append(stats);
-    card.append(
+    hero.append(stats);
+    hero.append(
       element(
         "p",
         "draw-note",
@@ -490,13 +642,32 @@ export function createDrawLedgerView({ document, ledger, download }) {
               : "只算装插件以后的抽数，不等于游戏历史或保底。十连没法知道具体第几发出货，只显示在这次十连的范围内。",
       ),
     );
-    if (canShareSinglePool(pool).eligible) {
-      const shareButton = element("button", "draw-share-button", "分享抽卡记录");
+    const luck = element("div", "draw-luck");
+    const rating = rateSinglePool(detail);
+    if (recruit) hero.append(element("small", "draw-meta",
+      depthReference(pool) ? `本池保底参考：${depthReference(pool)} 抽` : "本池保底档位未知"));
+    if (rating.eligible) {
+      const top = element("div", "draw-luck-head");
+      const info = element("div");
+      info.append(element("small", null, "气运评级"),
+        element("div", "draw-luck-title", rating.title));
+      top.append(element("span", "draw-seal", rating.seal), info,
+        element("span", "draw-pill draw-tier", rating.meterIndex == null ? "待定级" : rating.tier + " 阶"));
+      const rail = element("div", "draw-rail");
+      [..."SABCDE"].forEach((tier, i) => rail.append(element("span", rating.meterIndex === i ? "active" : "", tier)));
+      luck.append(top, rail);
+      const shareButton = element("button", "draw-share-button draw-primary", "分享抽卡记录");
       shareButton.type = "button";
       shareButton.dataset.draw = "share";
       shareButton.addEventListener("click", () => openShare("single"));
-      card.append(shareButton);
+      luck.append(shareButton);
+    } else if (!generalRecruit && !resource && !pool.month && pool.periodStart != null && pool.periodEnd != null) {
+      luck.append(element("b", null, "本期抽卡总结"), element("small", null, rating.reason));
+      const button = element("button", null, "查看本期活动总结");
+      button.onclick = () => openShare("period");
+      luck.append(button);
     }
+    if (luck.childElementCount) card.append(luck);
     if (generalRecruit) {
       main.append(card);
     } else if (resource) {
@@ -525,7 +696,17 @@ export function createDrawLedgerView({ document, ledger, download }) {
               `其中 ${hit.compensationQuantity} 个来自返还`,
             ),
           );
-        row.append(left);
+        const reference = pool.keyRules?.prizes?.includes(hit.id) && depthReference(pool);
+        const depth = drawDepth(hit.lastDraw, reference || pool.totalDraws);
+        const bar = element("div", "draw-hit-depth");
+        const track = element("div", "draw-progress");
+        const fill = element("i", depthTone(depth));
+        fill.style.width = depth * 100 + "%";
+        track.append(fill);
+        bar.append(track, element("div", "draw-depth-note",
+          (reference ? `保底参考 ${hit.lastDraw}/${reference} 抽` : "记录进度 " + Math.round(depth * 100) + "%")));
+        row.append(thumb(hit.id, hit.name, 54, hit.quantity,
+          hit.compensationQuantity > 0 ? "返还" : artType(artwork[hit.id]), true), left, bar);
         list.append(row);
       }
       hits.append(list);
@@ -572,7 +753,7 @@ export function createDrawLedgerView({ document, ledger, download }) {
       checkbox.addEventListener("change", () =>
         setKeyItem(item.id, checkbox.checked),
       );
-      label.append(checkbox, element("span", null, item.name));
+      label.append(checkbox, thumb(item.id, item.name, 24), element("span", null, item.name));
       if (item.defaultMinQuantity > 1)
         label.append(
           element(
@@ -596,7 +777,8 @@ export function createDrawLedgerView({ document, ledger, download }) {
     }
 
     const history = element("div", "draw-card");
-    history.append(
+    const historyHead = element("div", "draw-section-head");
+    historyHead.append(
       element(
         "h3",
         null,
@@ -609,10 +791,24 @@ export function createDrawLedgerView({ document, ledger, download }) {
               : "抽奖流水",
       ),
     );
+    if (!generalRecruit && !resource) {
+      const filter = element("div", "draw-filter");
+      for (const [value, label] of [[false, "全部流水"], [true, "仅看关键出货"]]) {
+        const button = element("button", null, label);
+        button.setAttribute("aria-pressed", String(keyOnly === value));
+        button.onclick = () => { keyOnly = value; historyPage = 0; render(); };
+        filter.append(button);
+      }
+      historyHead.append(filter);
+    }
+    history.append(historyHead);
+    const batches = keyOnly && !generalRecruit && !resource
+      ? detail.batches.filter(batch => batch.items.some(item => item.key || item.replacedKey))
+      : detail.batches;
     const pageSize = 10;
-    const pages = Math.max(1, Math.ceil(detail.batches.length / pageSize));
+    const pages = Math.max(1, Math.ceil(batches.length / pageSize));
     historyPage = Math.min(Math.max(0, historyPage), pages - 1);
-    const visible = detail.batches.slice(
+    const visible = batches.slice(
       historyPage * pageSize,
       (historyPage + 1) * pageSize,
     );
@@ -632,32 +828,35 @@ export function createDrawLedgerView({ document, ledger, download }) {
       if (generalRecruit) {
         const tokens = Number(batch.convertedTokens) || 0;
         items.append(
-          element(
-            "span",
-            tokens > 0 ? "key" : null,
-            `转换将符 × ${tokens}`,
-          ),
+          element("span", tokens > 0 ? "key" : null, `转换将符 × ${tokens}`),
         );
+        items.firstChild.prepend(thumb(790004, "将符", 40));
+        for (const item of batch.items || []) {
+          if (item.id !== 790004 || !item.replacedId || item.replacedId === item.id) continue;
+          const convert = element("span", "draw-convert");
+          convert.append(thumb(item.replacedId, item.replacedName, 18),
+            element("span", null, `由 ${item.replacedName} 转换`));
+          items.firstChild.append(convert);
+        }
         if (!tokens) items.append(element("span", "muted", "没转出将符"));
-      } else
-        for (const item of jade ? mergedBoxItems(batch.items) : batch.items) {
+      } else for (const item of jade ? mergedBoxItems(batch.items) : batch.items) {
           const text = `${item.name} × ${item.quantity}`;
-          items.append(
-            element("span", item.key ? "key" : null, text),
-          );
+          const tile = element("span", item.key ? "key" : "");
+          const label = element("span", null, text);
+          tile.append(thumb(item.id, item.name, 40, item.quantity, null, true), label);
           if (item.replacedId)
-            items.append(
-              element(
-                "span",
-                item.replacedKey ? "key" : "muted",
-                `由原奖品 ${item.replacedName} × ${item.replacedQuantity} 转换`,
-              ),
-            );
+            {
+              const convert = element("span", "draw-convert" + (item.replacedKey ? " key" : ""));
+              convert.append(thumb(item.replacedId, item.replacedName, 18), element("span", null,
+                `由原奖品 ${item.replacedName} × ${item.replacedQuantity} 转换`));
+              label.append(convert);
+            }
+          items.append(tile);
         }
       box.append(items);
       history.append(box);
     }
-    if (!detail.batches.length)
+    if (!batches.length)
       history.append(
         element(
           "p",
@@ -691,7 +890,7 @@ export function createDrawLedgerView({ document, ledger, download }) {
       element(
         "span",
         null,
-        `${historyPage + 1} / ${pages} 页 · ${detail.batches.length} 次`,
+        `${historyPage + 1} / ${pages} 页 · ${batches.length} 次`,
       ),
       next,
     );
@@ -699,29 +898,52 @@ export function createDrawLedgerView({ document, ledger, download }) {
     main.append(history);
   }
 
+  function renderRank() {
+    root.querySelector(".draw-rank").hidden = !rankOpen;
+    if (rankOpen && shown) rankView?.show();
+    else rankView?.hide();
+  }
+
   function render() {
-    if (!root) return;
+    if (!root || !shown) return;
+    rankOpen = category === "rank";
+    root.querySelector(".draw-body").hidden = rankOpen;
     restoreScroll(() => {
       renderStatus();
       renderCategories();
-      renderPools();
-      renderDetail();
+      if (!rankOpen) {
+        renderPools();
+        renderDetail();
+      }
+      renderRank();
     });
   }
 
   function selectCategory(key) {
-    if (!DRAW_CATEGORIES.some((entry) => entry.key === key)) return;
-    if (key === category && selected) return;
+    if (!(key === "rank" && rankLedger) && !DRAW_CATEGORIES.some((entry) => entry.key === key)) return;
+    if (rankOpen && key !== "rank") {
+      rankOpen = false;
+      rankView?.hide();
+    }
+    if (key === category && (selected || rankOpen)) return;
+    if (key === "rank") dirty ||= loading;
     category = key;
     token++;
     loading = false;
     clearStep = 0;
     settingsOpen = false;
     historyPage = 0;
+    keyOnly = false;
     detail = null;
     error = "";
+    if (key === "rank") {
+      selected = null;
+      render();
+      void Promise.resolve(rankLedger.refresh?.()).catch(() => {});
+      return;
+    }
     const visible = categoryPools();
-    if (!visible.length && !pools.length) {
+    if (dirty || (!visible.length && !pools.length)) {
       void loadPools();
       return;
     }
@@ -757,9 +979,13 @@ export function createDrawLedgerView({ document, ledger, download }) {
       const value = await ledger.readPool(key);
       if (my !== token) return;
       detail = value;
+      if (detail) highlights[key] = { count: new Set(detail.keyHits.map(hit => hit.batchId)).size,
+        prizes: [...new Set([...(detail.pool.keyRules?.prizes || []), ...detail.keyHits.map(hit => hit.id)])] };
       loading = false;
       if (!value) error = "没有找到这个池子的记录。";
       render();
+      refreshHighlights();
+      refreshArtwork();
     } catch (err) {
       if (my !== token) return;
       loading = false;
@@ -823,6 +1049,7 @@ export function createDrawLedgerView({ document, ledger, download }) {
     clearStep = 0;
     settingsOpen = false;
     historyPage = 0;
+    keyOnly = false;
     void loadPool(key);
   }
 
@@ -895,25 +1122,55 @@ export function createDrawLedgerView({ document, ledger, download }) {
     // would enqueue another failed read forever and block all browser events.
     const changed = next.revision !== state.revision;
     state = next;
-    if (!root?.isConnected) dirty ||= changed;
-    else if (changed) void loadPools({ preserveDetail: true });
+    if (!shown || !root?.isConnected) dirty ||= changed;
+    else if (changed && !rankOpen) void loadPools({ preserveDetail: true });
+    else if (changed) dirty = true;
     else renderStatus();
   });
+  if (rankLedger) {
+    unsubscribeRank = rankLedger.subscribe?.((state) => rankView?.update(state));
+  }
 
   return {
     show(target) {
       container = target;
+      const reopened = !shown;
+      shown = true;
       ensureShell();
       render();
-      if (dirty) void loadPools();
+      if (dirty && !rankOpen) void loadPools();
+      else if (reopened && !rankOpen) {
+        refreshArtwork();
+        refreshHighlights();
+      }
+      if (rankLedger && rankOpen && reopened) {
+        void Promise.resolve(rankLedger.refresh?.()).catch(() => {});
+      }
     },
     refresh() {
-      if (root?.isConnected) void loadPools();
+      if (shown && root?.isConnected && !rankOpen) void loadPools();
       else dirty = true;
+    },
+    hide() {
+      if (!shown) return;
+      shown = false;
+      dirty ||= loading;
+      loading = false;
+      token++;
+      artToken++;
+      rankView?.hide();
+      share?.close();
+      root?.querySelector(".draw-art-dialog")?.close();
+      art.suspend();
     },
     destroy() {
       token++;
+      artToken++;
+      rankView?.hide();
+      art.destroy();
       unsubscribe?.();
+      unsubscribeRank?.();
+      unsubscribeRank = null;
       share?.destroy();
       share = null;
       root?.remove();

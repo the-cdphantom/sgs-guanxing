@@ -9,6 +9,8 @@ import { encryptedDrawItems } from "./fixtures/encrypted-draw-items.mjs";
 import {
   buildDrawCatalog,
   catalogKeyRules,
+  catalogRecruitMeta,
+  recruitPity,
   describeDraw,
   period,
 } from "../src/draw-ledger/catalog.mjs";
@@ -17,6 +19,37 @@ import { DrawStore, summarizePool } from "../src/draw-ledger/store.mjs";
 import { createDrawLedger } from "../src/draw-ledger/service.mjs";
 import { Store, pack } from "../src/storage.mjs";
 import { compute } from "../src/compute.mjs";
+
+test("抽卡目录从配置解析图鉴且不改变原道具元组", () => {
+  const config = {
+    "GameItemConfig.sgs": { ItemConf: [
+      { ItemID: 1, ItemName: "武将", ItemType: 4, GeneralID: 9 },
+      { ItemID: 2, ItemName: "专属", ItemType: 235, GeneralID: 9 },
+      { ItemID: 3, ItemName: "皮肤", ItemType: 5, SkinID: 11 },
+      { ItemID: 4, ItemName: "装扮", ItemType: 6, Resource: "dress_1" },
+      { ItemID: 5, ItemName: "道具", ItemType: 3, Resource: "box1" },
+      { ItemID: 6, ItemName: "错误资源", ItemType: 3, Resource: "../secret" },
+      { ItemID: 7, ItemName: "缺图", ItemType: 4, GeneralID: 99 },
+      { ItemID: 8, ItemName: "排除道具", ItemType: 45, Resource: "ignored" },
+      { ItemID: 9, ItemName: "排除道具", ItemType: 157, Resource: "ignored" },
+    ] },
+    "GeneralSkinInfoConfig.sgs": { SkinConf: [
+      { SkinID: 10, SkinGradeType: 1, RelationGeneralID: [9], Resource: "classic9" },
+      { SkinID: 11, SkinGradeType: 2, RelationGeneralID: [9], Resource: "skin11" },
+    ] },
+  };
+  const { items, artwork } = buildDrawCatalog(config);
+  assert.deepEqual(items[1], ["武将", true]);
+  assert.deepEqual(items[5], ["道具", false]);
+  const root = "res/assets/runtime/";
+  assert.equal(artwork[1].icon, root + "general/head/classic9.png");
+  assert.equal(artwork[2].icon, artwork[1].icon);
+  assert.equal(artwork[3].preview, root + "general/big/static/skin11.png");
+  assert.equal(artwork[3].icon, root + "general/head/skin11.png");
+  assert.equal(artwork[4].icon, root + "dress/static/head/dress_1.png");
+  assert.equal(artwork[5].icon, root + "item/80x80/box1.png");
+  for (const id of [6, 7, 8, 9]) assert.equal(artwork[id].icon, "");
+});
 
 const from = "2026-12-05 00:00:00",
   until = "2026-12-14 23:59:59";
@@ -374,6 +407,30 @@ test("first accepted draw also works when dispatcher is discovered late", (t) =>
   assert.equal(got.length, 1);
 });
 
+test("draw discovery preserves native dispatch exception, receiver, arguments and descriptor", (t) => {
+  const { win, page, wb, EventDispatcher } = runtime();
+  const original = Object.getOwnPropertyDescriptor(EventDispatcher.prototype, "event");
+  const topic = name("CRespSkinActivityDraw");
+  const nativeError = new Error("native effect exception");
+  const payload = [protocol(skin()), false];
+  let reached = false;
+  wb.on(topic, wb, function (event, replay) {
+    assert.equal(this, wb);
+    assert.equal(event, payload[0]);
+    assert.equal(replay, false);
+    reached = true;
+    throw nativeError;
+  });
+  const stop = observeGameDraws(win, page, {
+    draw() { throw Error("plugin storage failure"); },
+    status() {},
+  });
+  t.after(stop);
+  assert.throws(() => wb.event(topic, payload), error => error === nativeError);
+  assert.equal(reached, true);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(EventDispatcher.prototype, "event"), original);
+});
+
 test("live and legacy recruit pools only use the advertised 1, 5 or 15 general item IDs", (t) => {
   const { win, page, wb } = runtime();
   const actual = [];
@@ -538,6 +595,62 @@ test("纳贤旧池只从同一活动期补主推，招募旧分类在读取时�
   assert.deepEqual((await ledger.readPool("old")).keyHits, []);
   const ticket = (await ledger.listPools()).find((pool) => pool.key === "ticket");
   assert.equal(ticket.category, "general-recruit");
+});
+
+test("纳贤100/120保底来自实时字段和同一期官网累计自选配置，旧记录按池补齐", async (t) => {
+  const indexedDB = new IDBFactory();
+  const { win, page, wb } = runtime(indexedDB);
+  const store = new DrawStore(indexedDB);
+  const { start, end } = period(from, until);
+  const row = (ConfID, Name, OpenTimes, DropGenerals) => ({
+    ...dates, ConfID, Name, Param: 3, DropGenerals,
+    LoopChooseRewards: DropGenerals.map(ItemID => ({ ItemID, OpenTimes })),
+  });
+  const rows = [row(1177, "谋钟会", 120, [2]), row(1181, "星夏侯霸", 100, [6]),
+    row(1184, "招贤纳士", 120, [11, 12, 13, 14, 15])];
+  const current = buildDrawCatalog({ ...tables, "HolidayActivityConfig.sgs": { ActivityOpenChestConf: rows } });
+  assert.equal(recruitPity({ ChooseRewardLoopNum: 120 }), 120);
+  assert.equal(recruitPity({ ChooseRewardLoopNum: 100 }), 100);
+  assert.equal(recruitPity({ LoopChooseRewards: [{ OpenTimes: 100 }, { OpenTimes: 120 }] }), null);
+  assert.equal(recruitPity({ Name: "100纳贤", ChooseRewardLoopNum: 50 }), null);
+  const pool = (key, family, id, prizes, extra = {}) => ({
+    key, family, activityId: id, configId: id, periodStart: start, periodEnd: end,
+    name: "旧池名", keyRules: { prizes }, ...extra
+  });
+  for (const p of [
+    pool("120-old", "recruit", 1177, [2]),
+    pool("100-chest", "chest", 1181, [6]),
+    pool("different-id", "recruit", 9999, [11, 12, 13, 14, 15]),
+    pool("other-period", "recruit", 1177, [2], { periodEnd: end - 1000 }),
+  ]) {
+    await store.stage({ id: p.key, at, order: 0 });
+    await store.append({ id: p.key, at, count: 10, pool: p, items: [{ id: p.key === "100-chest" ? 6 : 2, quantity: 1, name: "奖品" }] });
+  }
+  const ledger = createDrawLedger({ win, page, store, loadCatalog: async () => current, now: () => at });
+  t.after(() => ledger.destroy());
+  await ledger.ready;
+  const list = Object.fromEntries((await ledger.listPools()).map(p => [p.key, p]));
+  assert.equal(list["120-old"].pityThreshold, 120);
+  assert.equal(list["100-chest"].pityThreshold, 100);
+  assert.equal(list["100-chest"].category, "recruit");
+  assert.equal(list["different-id"].pityThreshold, 120);
+  assert.equal(list["other-period"].pityThreshold, undefined);
+  assert.equal((await ledger.readPool("120-old")).pool.name, "谋钟会");
+  assert.equal((await store.readPool("120-old")).pool.pityThreshold, 120);
+  assert.equal((await ledger.exportLedger()).pools.find(p => p.key === "120-old").pityThreshold, 120);
+  wb.event(name("CNotifyActivityList"), [protocol({ activityData: [{
+    activityConfigTyp: 1, activityID: 9001, activityContent: JSON.stringify({
+      ...dates, ConfID: 1177, Name: "实时独立池", DropGenerals: [2], ChooseRewardLoopNum: 120
+    })
+  }] }), false]);
+  wb.event(name("CRespNaXianActivityOpen"), [protocol({ activityID: 9001, drawType: 1, rewards: [loot(2)] }), false]);
+  const live = (await ledger.listPools()).find(p => p.activityId === 9001);
+  assert.equal(live.pityThreshold, 120);
+  assert.equal(live.recruitConfigId, 1177);
+  assert.equal(live.name, "实时独立池");
+  assert.equal(catalogRecruitMeta(pool("conflict", "recruit", 1177, [6]), current), null);
+  const persisted = await store.readPool(live.key);
+  assert.equal(persisted.pool.pityThreshold, 120);
 });
 
 test("三国资源宝箱按开箱数统计，合并奖励换算命中，未知批次仍保留实得数量", async (t) => {

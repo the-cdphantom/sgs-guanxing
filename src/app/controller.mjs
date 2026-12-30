@@ -17,6 +17,7 @@ export function createApp({
   const lifecycle = new AbortController();
   const signal = lifecycle.signal;
   const subscribers = new Set();
+  const officialSubscribers = new Set();
   const transport = {
     fetcher: optional(() => win.fetch?.bind(win)),
     gm,
@@ -34,6 +35,7 @@ export function createApp({
   let official = officialCache;
   let temporary = false;
   let officialWarning = "";
+  let officialJob, rankPeriods = [];
   const scheduler = createScanSchedule(win, (trigger) =>
     scan({ trigger }).catch(() => {}),
   );
@@ -58,6 +60,7 @@ export function createApp({
     });
     if (signal.aborted) return;
     official = selectOfficialCache(officialCache, cachedOfficial);
+    rankPeriods = official.rankPeriods || [];
     update({
       settings: { ...DEFAULT_SETTINGS, ...settings },
       status: temporary ? "点「立即检测」查看最新活动。" : "点「立即检测」拉取最新活动，也可以直接打开面板看上次的记录。",
@@ -136,15 +139,28 @@ export function createApp({
     }
   }
 
-  async function refreshOfficial() {
+  function publishOfficial() {
+    for (const listener of officialSubscribers) {
+      try { listener([...rankPeriods, ...official.articles]); } catch {}
+    }
+  }
+  function refreshOfficial() {
+    return (officialJob ??= fetchOfficialOnce().finally(() => { officialJob = null; }));
+  }
+  async function fetchOfficialOnce() {
     try {
       const result = await fetchOfficial(
         (html) => new win.DOMParser().parseFromString(html, "text/html"),
         (url) => fetchAnnouncementText(url, { ...transport, signal }),
-        Date.now(), official,
+        Date.now(), official, rows => {
+          if (signal.aborted) return;
+          rankPeriods = rows;
+          publishOfficial();
+        },
       );
       if (signal.aborted) return;
       official = result;
+      publishOfficial();
       officialWarning = result.partial ? "部分公告未能更新。" : "";
       if (!temporary) await store.set("official", result).catch(() => {
         officialWarning += "公告未能保存。";
@@ -305,6 +321,15 @@ export function createApp({
     scan,
     loadCached,
     importSnapshot,
+    async getRankPeriods({ refresh = false } = {}) {
+      await ready.catch(() => {});
+      if (refresh && !signal.aborted) await refreshOfficial();
+      return [...rankPeriods, ...official.articles];
+    },
+    subscribeOfficial(listener) {
+      officialSubscribers.add(listener);
+      return () => officialSubscribers.delete(listener);
+    },
     async loadDrawCatalog({ fresh = false } = {}) {
       await ready;
       const sources = candidates();
@@ -373,6 +398,7 @@ export function createApp({
       scheduler.dispose();
       lifecycle.abort();
       subscribers.clear();
+      officialSubscribers.clear();
       store.close();
     },
   };

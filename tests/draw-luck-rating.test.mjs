@@ -6,6 +6,7 @@ import {
   DEFAULT_SHARE_THEME,
   DEFAULT_TITLE_PACK,
   listActivityPeriods,
+  periodShareChoices,
   MAX_SHARE_NAME_LENGTH,
   normalizeShareName,
   normalizeShareOptions,
@@ -211,12 +212,31 @@ test("纳贤定级边界：一发入魂、十连跨档保守、极限差一抽�
   assert.ok(deepUnhitMid.badges.some((b) => b.id === "mid-pool" && b.text === "半路记账"));
 
   const fullPity = rateSinglePool({
-    pool: makePool({ totalDraws: 120 }),
+    pool: makePool({ totalDraws: 120, pityThreshold: 120 }),
     batches: [{ id: "b1", firstDraw: 1, lastDraw: 120, count: 120, items: [] }],
     keyHits: [],
   });
   assert.equal(fullPity.tier, "D");
   assert.equal(fullPity.title, "保底战神");
+});
+
+test("纳贤同样100抽在100池与120池定级不同，未知档位不虚报保底", () => {
+  const rate = (pityThreshold, draw, hit) => rateSinglePool({
+    pool: makePool({ totalDraws: draw, pityThreshold }),
+    batches: [],
+    keyHits: hit ? [{ id: 2001, name: "主推", quantity: 1, exact: true, firstDraw: draw, lastDraw: draw }] : [],
+  });
+  assert.equal(rate(100, 100, true).tier, "D");
+  const early = rate(120, 100, true);
+  assert.equal(early.tier, "C");
+  assert.equal(early.stats.find(s => s.label === "对比保底").value, "省 20 抽");
+  assert.equal(early.pityThreshold,120);
+  assert.equal(rate(120, 100, false).tier, "E");
+  assert.equal(rate(120, 119, true).badges.some(b => b.id === "one-short"), true);
+  assert.equal(rate(120, 120, true).tier, "D");
+  assert.equal(rate(undefined, 100, true).tier, "unknown-pity");
+  assert.equal(rate(undefined, 120, false).meterIndex, null);
+  assert.equal(rate(undefined, 100, true).pityThreshold, null);
 });
 
 test("祈福定级：武将主评与单条 ≥200 同心结暴击（两条 100 不误拼）", () => {
@@ -369,7 +389,7 @@ test("锦绣与宝玉盒子定级：保守十连、重复武将返宝玉不误�
   assert.equal(jadePity.tier, "D");
 });
 
-test("本期活动抽卡总结：活动期重叠归组、月度汇总、事实池不虚构定级与空数据保护", () => {
+test("本期活动抽卡总结：活动期重叠归组、排除长期活动、事实池不虚构定级与空数据保护", () => {
   const recruitPool = makePool({ totalDraws: 6 });
   const prayPool = makePool({
     key: "pray:99:99:1",
@@ -404,13 +424,14 @@ test("本期活动抽卡总结：活动期重叠归组、月度汇总、事实�
   const allPools = [recruitPool, prayPool, starPool, boxPool];
   const periods = listActivityPeriods(allPools);
   assert.ok(periods.some((p) => p.kind === "period" && p.poolCount === 2));
-  assert.ok(periods.some((p) => p.key === "month:2026-12" && p.poolCount === 4));
+  assert.ok(periods.every(p=>p.kind==="period"));
+  assert.deepEqual(selectPoolsForPeriod(allPools,"month:2026-12"),[]);
 
   // 重叠活动期：选 Dec 3–14 时包含 Dec 5–14 祈福，不含按月池
   const festivalPools = selectPoolsForPeriod(allPools, `period:${PERIOD_DEC_A.periodStart}:${PERIOD_DEC_A.periodEnd}`);
   assert.equal(festivalPools.length, 2);
 
-  // 月度总结包含全部 4 池
+  // 即使从其他入口直接传入长期池，也不能计入汇总。
   const summary = buildPeriodDrawSummary(
     [
       {
@@ -445,7 +466,7 @@ test("本期活动抽卡总结：活动期重叠归组、月度汇总、事实�
       },
     ],
     {
-      periodLabel: "2026-12 全月活动总结",
+      periodLabel: "冬至活动",
       titlePack: "empire",
       customName: "  观星主公  ",
     },
@@ -456,26 +477,20 @@ test("本期活动抽卡总结：活动期重叠归组、月度汇总、事实�
   assert.equal(summary.customName, "观星主公");
   assert.equal(summary.playerHeading, "观星主公 · 本期活动抽卡总结");
   assert.equal(summary.brandFooter, "观星问计·作者CDphantom");
-  assert.equal(summary.totals.poolCount, 4);
+  assert.equal(summary.totals.poolCount, 2);
   assert.equal(summary.totals.ratedPoolCount, 2);
-  assert.equal(summary.totals.factualPoolCount, 2);
-  assert.equal(summary.totals.drawCount, 256);
-  assert.equal(summary.totals.resourceBoxCount, 160);
+  assert.equal(summary.totals.factualPoolCount, 0);
+  assert.equal(summary.totals.drawCount, 56);
+  assert.equal(summary.totals.totalActions,56);
 
   // 定级池使用主公玩梗版
   assert.equal(summary.ratedPools[0].title, "恭喜爹可以称帝了");
   assert.equal(summary.ratedPools[1].title, "竟然不狗托！");
 
-  // 事实池明确标卡名、无 tier 字段
-  assert.equal(summary.factualPools[0].cardTag, "将符收成卡");
-  assert.equal("tier" in summary.factualPools[0], false);
-  assert.equal(summary.factualPools[1].cardTag, "开箱实测卡");
-  assert.equal("tier" in summary.factualPools[1], false);
-
   // 纯文本总结格式核验
   assert.match(summary.textSummary, /观星主公 · 观星问计本期活动抽卡总结/);
   assert.match(summary.textSummary, /恭喜爹可以称帝了/);
-  assert.match(summary.textSummary, /将符收成卡/);
+  assert.doesNotMatch(summary.textSummary, /将星寻访|将符收成卡|三国资源宝箱|概率|理论|%/);
   assert.match(summary.textSummary, /观星问计·作者CDphantom/);
 
   // 空数据保护
@@ -484,4 +499,21 @@ test("本期活动抽卡总结：活动期重叠归组、月度汇总、事实�
   assert.equal(emptySummary.totals.poolCount, 0);
   assert.equal(emptySummary.playerHeading, "");
   assert.doesNotMatch(emptySummary.textSummary, /· 观星问计本期活动抽卡总结/);
+});
+
+test("明确活动期才可分享，低样本看评级，手动选择只统计勾选项",()=>{
+  const a=makePool({key:"a",totalDraws:9}), b=makePool({key:"b",totalDraws:10});
+  const blocked=["general-ticket","general-star","resource-box","pending"].map(family=>makePool({key:family,family}));
+  blocked.push(makePool({month:"2026-12"}),makePool({pendingDay:"2026-12-03"}),makePool({periodEnd:null}));
+  assert.deepEqual(listActivityPeriods(blocked),[]);
+  assert.deepEqual(selectPoolsForPeriod([a,b],"pending"),[]);
+  assert.deepEqual(selectPoolsForPeriod([a,b],"all"),[]);
+  for(const p of blocked) assert.equal(canShareSinglePool(p).eligible,false);
+  const details=[a,b,...blocked].map(pool=>({pool,batches:[],keyHits:[]}));
+  assert.deepEqual(periodShareChoices(details).map(d=>d.shallow),[true,false]);
+  const onlyA=buildPeriodDrawSummary(details,{selectedPoolKeys:["a","general-star"]});
+  assert.equal(onlyA.totals.poolCount,1);
+  assert.equal(onlyA.totals.drawCount,9);
+  assert.equal(onlyA.ratedPools[0].tier,"low-sample");
+  assert.equal(buildPeriodDrawSummary(details,{selectedPoolKeys:[]}).empty,true);
 });

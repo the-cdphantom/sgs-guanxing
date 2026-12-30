@@ -105,6 +105,8 @@ export class DrawStore {
             get("pending").delete(id);
             pools.put({
               ...pool,
+              ...(!pool.pityThreshold && old?.pityThreshold ? { pityThreshold: old.pityThreshold } : {}),
+              ...(!pool.recruitConfigId && old?.recruitConfigId ? { recruitConfigId: old.recruitConfigId } : {}),
               ...(pool.keyRules == null && old?.keyRules
                 ? { keyRules: old.keyRules }
                 : {}),
@@ -134,6 +136,20 @@ export class DrawStore {
             (a, b) => b.lastAt - a.lastAt || a.key.localeCompare(b.key),
           ),
         );
+    });
+  }
+
+  saveRecruitMetadata(values) {
+    if (!values.length) return Promise.resolve();
+    return this.transact(["pools"], "readwrite", get => {
+      const pools = get("pools");
+      for (const value of values) pools.get(value.key).onsuccess = ({ target }) => {
+        const old = target.result;
+        if (!old || old.periodStart !== value.periodStart || old.periodEnd !== value.periodEnd) return;
+        pools.put({ ...old, pityThreshold: value.pityThreshold,
+          ...(value.recruitConfigId ? { recruitConfigId: value.recruitConfigId } : {}),
+          name: value.name, category: "recruit", keyRules: value.keyRules ?? old.keyRules });
+      };
     });
   }
 

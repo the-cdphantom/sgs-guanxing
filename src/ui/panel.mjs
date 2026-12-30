@@ -192,10 +192,12 @@ export function mount({ document, gameDocument = document, services }) {
         document,
         ledger: services.drawLedger,
         download,
+        rankLedger: services.rankLedger,
       })
     : null;
   function render() {
     if ($(".panel").hidden) return;
+    if (tab !== "draws") drawView?.hide();
     updateNavigation();
     updateImageButtons();
     if (tab === "audio") {
@@ -637,6 +639,7 @@ export function mount({ document, gameDocument = document, services }) {
   }
   function hide() {
     if ($(".community").open) $(".community").close();
+    drawView?.hide();
     $(".panel").hidden = true;
   }
   $(".launch").onclick = () => ($(".panel").hidden ? show() : hide());
@@ -686,7 +689,7 @@ export function mount({ document, gameDocument = document, services }) {
       else if ($(".tools").open) $(".tools").open = false;
       else if ($(".panel").classList.contains("expanded"))
         $('[data-act="expand"]').click();
-      else $(".panel").hidden = true;
+      else hide();
     }
     ev.stopPropagation();
   });

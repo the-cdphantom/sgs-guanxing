@@ -1080,6 +1080,254 @@ test("文本数据不拼 HTML，未知池提示和状态可更新", async () => 
   }
 });
 
+test("抽卡页内独立帅点模块：双栏账号/来源/明细/导出/清空与退订", async () => {
+  const dom = new JSDOM("<!doctype html><body></body>", {
+    url: "https://web.sanguosha.com/10/pc/index.html",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  const start = Date.parse("2026-12-01T00:00:00Z");
+  const end = Date.parse("2026-12-08T00:00:00Z");
+  const rankState = {
+    captureStatus: "listening",
+    identityStatus: "identified",
+    storageError: null,
+    revision: 1,
+    accountEpoch: 1,
+    profiles: [{ id: "profile-a", name: "主号", pending: false }],
+    activeProfileId: "profile-a",
+    selectedProfileId: "profile-a",
+    latest: { score: 150, at: end - 1000, breakdown: { 1: 120 } },
+    current: {
+      key: `period:${start}:${end}`,
+      start,
+      end,
+      title: "冬至活动",
+      firstScore: 100,
+      latestScore: 150,
+      firstAt: start + 1000,
+      lastAt: end - 1000,
+      net: 50,
+      categories: [{ type: 1, change: 20 }, { type: 6, change: 30 }],
+      coverage: "覆盖期初期末",
+      observed: 2,
+      sameSession: true,
+      crossPeriod: null,
+    },
+    periods: [],
+    unassigned: { observed: 0, net: null, categories: [] },
+  };
+  const calls = { refresh: 0, select: [], samples: [], export: [], clear: 0, unsub: 0 };
+  const listeners = new Set();
+  let sampleLatest = 150;
+  const rankLedger = {
+    getState: () => rankState,
+    subscribe(fn) {
+      listeners.add(fn);
+      fn(rankState);
+      return () => {
+        listeners.delete(fn);
+        calls.unsub++;
+      };
+    },
+    async refresh() {
+      calls.refresh++;
+    },
+    async selectProfile(id) {
+      calls.select.push(id);
+      return true;
+    },
+    async createProfile() {
+      return { id: "profile-b", name: "小号", pending: false };
+    },
+    async renameProfile() {
+      return true;
+    },
+    async confirmProfile() {
+      return true;
+    },
+    async assignPending() {
+      return true;
+    },
+    async listSamples(key, id) {
+      calls.samples.push([key, id]);
+      return [
+        { at: start + 1000, score: 100, breakdown: { 1: 100, 6: 10 } },
+        { at: end - 1000, score: sampleLatest, breakdown: { 1: 120, 6: 40 } },
+      ];
+    },
+    async exportRecords(format, id) {
+      calls.export.push([format, id]);
+      return format === "json" ? '{"records":[]}' : "时间,帅点";
+    },
+    async clear(id) {
+      calls.clear++;
+      return true;
+    },
+  };
+  const downloads = [];
+  const ledger=fakeLedger();
+  const view = createDrawLedgerView({
+    document: dom.window.document,
+    ledger,
+    rankLedger,
+    download: (name, data, type) => downloads.push({ name, data, type }),
+  });
+  try {
+    const container = containerFor(dom);
+    view.show(container);
+    await wait();
+    const details = container.querySelector(".draw-rank");
+    assert.equal(details.hidden, true);
+    assert.equal(details.tagName,"SECTION");
+    const select = container.querySelector(".draw-category-select");
+    const tab = container.querySelector('[data-draw-category="rank"]');
+    tab.click();
+    await wait();
+    assert.equal(details.hidden,false);
+    assert.equal(container.querySelector(".draw-body").hidden,true);
+    assert.equal(select.value,"rank");
+    assert.equal(tab.getAttribute("aria-selected"),"true");
+    assert.equal(container.querySelector('[data-draw="clear"]').hidden,true);
+    select.value="skin";
+    select.dispatchEvent(new dom.window.Event("change"));
+    assert.equal(details.hidden,true);
+    assert.equal(container.querySelector(".draw-body").hidden,false);
+    select.value="rank";
+    select.dispatchEvent(new dom.window.Event("change"));
+    await wait();
+    assert.ok(calls.refresh >= 1);
+    const body = container.querySelector("[data-rank-body]");
+    const before = ledger.calls.list;
+    await ledger.setKeyItem("fresh",1,true);
+    container.querySelector('[data-draw="summary"]').click();
+    await wait();
+    assert.equal(ledger.calls.list,before+1);
+    container.querySelector("[data-share-close]").click();
+    assert.match(body.textContent, /冬至活动/);
+    assert.match(body.textContent, /期初帅点100→当前帅点150/);
+    assert.doesNotMatch(body.textContent,/观测|档案|会话|仅统计|期前变动|未认领/);
+    assert.equal(body.querySelectorAll(".rk-bar").length,2);
+    body.querySelector('[data-rank-filter=all]').click();
+    assert.equal(body.querySelectorAll(".rk-bar").length,10);
+    body.querySelector('[data-rank-filter=changed]').click();
+    assert.equal(body.querySelectorAll(".rk-bar").length,2);
+    assert.equal(container.querySelector('[data-rank-badge]').textContent,"记录中");
+    assert.match(body.querySelector("[data-rank-profile]").textContent,/主号当前登录150/);
+    assert.match(body.textContent, /\+50/);
+    assert.match(body.textContent, /武将基础 \+20/);
+    assert.equal(calls.samples.at(-1)[1], "profile-a");
+    assert.match(body.querySelector("[data-rank-samples]").textContent,/150\+50/);
+    sampleLatest = 180;
+    rankState.revision++;
+    for (const fn of listeners) fn(rankState);
+    await wait();
+    assert.match(body.querySelector("[data-rank-samples]").textContent, /180/);
+    container.querySelector("[data-rank-manage]").click();
+    const modal = container.querySelector("dialog.rk-manage");
+    assert.ok(modal.open);
+    const jsonButton = modal.querySelector('[data-rank-export="json"]');
+    jsonButton.click();
+    await wait();
+    assert.equal(calls.export[0][0], "json");
+    assert.equal(calls.export[0][1], "profile-a");
+    assert.equal(downloads.length, 1);
+    assert.doesNotMatch(downloads[0].name, /主号|profile-a/);
+    const clearButton = modal.querySelector("[data-rank-clear]");
+    clearButton.click();
+    await wait();
+    assert.equal(calls.clear, 0);
+    modal.querySelector("[data-rank-clear]").click();
+    await wait();
+    assert.equal(calls.clear, 1);
+
+    rankState.periods = [{ ...rankState.current, key: `period:${start}:${end}`, title: "历史期", observed: 2 }];
+    rankState.current = null;
+    rankState.latest = { score: 180, at: end - 1000, breakdown: { 1: 120 } };
+    rankState.revision++;
+    rankState.identityStatus = "pending";
+    rankState.profiles = [
+      { id: "pending-a", name: "临时", pending: true },
+      { id: "pending-b", name: "临时", pending: true },
+      { id: "profile-a", name: "主号", pending: false },
+    ];
+    for (const fn of listeners) fn(rankState);
+    await wait();
+    assert.match(body.textContent,/期末帅点/);
+    const pending = body.querySelector("[data-rank-from]");
+    assert.deepEqual([...pending.options].map(o=>o.textContent),["未认领记录 1","未认领记录 2"]);
+    assert.equal(body.querySelectorAll("[data-rank-profile]").length,1);
+    body.querySelector("[data-rank-new]").click();
+    const box=container.querySelector(".rk-manage");
+    const esc = new dom.window.KeyboardEvent("keydown",{key:"Escape",bubbles:true});
+    let escaped=false;
+    container.addEventListener("keydown",()=>escaped=true);
+    box.querySelector("input").dispatchEvent(esc);
+    assert.equal(escaped,false);
+    assert.equal(box.isConnected,false);
+
+    const claims=[];
+    rankLedger.assignPending=async(...args)=>{claims.push(args);return true};
+    pending.value="pending-b";
+    body.querySelector("[data-rank-to]").value="profile-a";
+    rankState.revision++;
+    for (const fn of listeners) fn(rankState);
+    assert.equal(body.querySelector("[data-rank-from]").value,"pending-b");
+    assert.equal(body.querySelector("[data-rank-to]").value,"profile-a");
+    body.querySelector(".rk-claim .draw-primary").click();
+    await wait();
+    assert.deepEqual(claims,[["pending-b","profile-a"]]);
+    let release;
+    rankLedger.listSamples=()=>new Promise(r=>release=r);
+    rankState.revision++;
+    rankState.profiles.push({id:"b",name:"<img src=x>",latestScore:23456});
+    for(const fn of listeners)fn(rankState);
+    const other=body.querySelectorAll("[data-rank-profile]")[1];
+    assert.match(other.textContent,/<img src=x>23,456/);
+    assert.equal(other.querySelector("img"),null);
+    other.click();
+    assert.equal(calls.select.at(-1),"b");
+    rankLedger.listSamples=async()=>[{at:start,score:23456}];
+    for(const epoch of [2,3]){
+      rankState.accountEpoch=epoch;
+      rankState.activeProfileId=null;
+      for(const fn of listeners)fn(rankState);
+      assert.doesNotMatch(body.textContent,/历史期|主号|23,456/);
+    }
+    rankState.revision++;
+    rankState.selectedProfileId="b";
+    rankState.periods=[{...rankState.periods[0],net:null,observed:1,firstScore:23456,latestScore:23456,categories:[],crossPeriod:{change:120}}];
+    for(const fn of listeners)fn(rankState);
+    await wait();
+    release([{at:start,score:999999}]);
+    await wait();
+    assert.doesNotMatch(body.textContent,/999,999/);
+    assert.match(body.textContent,/期前变动 \+120/);
+    assert.match(body.textContent,/暂无变化/);
+    assert.match(body.querySelector("[data-rank-samples]").textContent,/23,456/);
+    assert.equal(body.querySelector(".rk-seal b").textContent,"—");
+    assert.equal(body.querySelectorAll(".rk-line").length,1);
+    const sample=rankState.periods[0];
+    rankState.periods=[{...sample,key:"earlier",title:"上一期",crossPeriod:{change:0}},sample];
+    rankState.revision++;
+    for(const fn of listeners)fn(rankState);
+    let resolveOld;
+    rankLedger.listSamples=async period=>period==="earlier"?new Promise(r=>resolveOld=r):[{at:start,score:23456}];
+    body.querySelector('[data-rank-period="earlier"]').click();
+    assert.doesNotMatch(body.textContent,/期前变动/);
+    body.querySelectorAll('[data-rank-period]')[1].click();
+    await wait();
+    resolveOld([{at:start,score:111111}]);
+    await wait();
+    assert.doesNotMatch(body.textContent,/111,111/);
+    assert.match(body.querySelector("[data-rank-samples]").textContent,/23,456/);
+  } finally {
+    view.destroy();
+    assert.ok(calls.unsub >= 1);
+    dom.window.close();
+  }
+});
+
 test("纯函数：十连区间、间隔和按期分组", () => {
   assert.equal(
     drawRangeText({ exact: true, firstDraw: 12, lastDraw: 12 }),

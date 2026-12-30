@@ -1,4 +1,5 @@
-import { period, publicName, recruitKeyRules } from "./catalog.mjs";
+import { createGameEvents } from "../game-events.mjs";
+import { period, publicName, recruitKeyRules, recruitPity } from "./catalog.mjs";
 import { RESOURCE_BOX, TICKET_RECRUIT } from "./special-stats.mjs";
 
 const topics = new Map(
@@ -33,7 +34,6 @@ const topics = new Map(
   ].map(([name, spec]) => ["cmsg." + name, spec]),
 );
 const catalogTopic = "cmsg.CNotifyActivityList";
-const readyTopic = "Bp_Loaded";
 const keys = [catalogTopic, ...topics.keys()];
 
 export const numberId = (n) => Number.isInteger(n) && n > 0 && n <= 2147483647;
@@ -114,12 +114,15 @@ function recruitPeriods(data) {
     try {
       const cfg = JSON.parse(json);
       const dates = period(cfg.StartTimeStr, cfg.EndTimeStr);
+      const pity = recruitPity(cfg);
       if (dates)
         out.push({
           activityId: row.activityID,
           ...dates,
           name: publicName(cfg.Name),
           keyRules: recruitKeyRules(cfg.DropGenerals),
+          ...(pity ? { pityThreshold: pity } : {}),
+          ...(numberId(cfg.ConfID) ? { recruitConfigId: cfg.ConfID } : {}),
         });
     } catch {
       /* An unrecognized public configuration is not a draw. */
@@ -128,36 +131,19 @@ function recruitPeriods(data) {
   return out;
 }
 
-function isManager(target) {
-  return (
-    target?.constructor?.name === "WBMgr" &&
-    typeof target.AddEventListener === "function" &&
-    typeof target.RemoveEventListener === "function" &&
-    typeof target.on === "function" &&
-    typeof target.off === "function"
-  );
-}
-
-// Locate the dispatcher on a known client event, then immediately switch to
-// normal listeners for the approved topics. Never touch sockets or send paths.
 export function observeGameDraws(
   win,
   page,
-  { draw, status, unrecognized = () => {}, recruitCatalog = () => {} },
+  { draw, status, unrecognized = () => {}, recruitCatalog = () => {}, events },
 ) {
-  let stopped = false,
-    manager,
-    restore = () => {},
-    timer;
-  const caller = {},
-    handlers = new Map(),
-    recruits = new Map();
-  const seen = new WeakSet(),
-    payloads = new WeakSet();
-  function receive(topic, event, replay) {
+  const own = !events;
+  events ??= createGameEvents(win, page);
+  let stopped = false;
+  const recruits = new Map();
+  const seen = new WeakSet(), payloads = new WeakSet();
+  function receive(topic, event) {
     if (
       stopped ||
-      replay ||
       !event ||
       typeof event !== "object" ||
       seen.has(event)
@@ -188,100 +174,12 @@ export function observeGameDraws(
       value.family === "recruit" ? recruits.get(value.activityId) : null,
     );
   }
-  function listen(target) {
-    if (stopped || manager) return;
-    manager = target;
-    try {
-      for (const topic of keys) {
-        const fn = (event, replay) => {
-          try {
-            receive(topic, event, replay);
-          } catch {
-            /* Isolate game dispatch. */
-          }
-        };
-        target.on(topic, caller, fn);
-        handlers.set(topic, fn);
-      }
-      status("listening");
-    } catch {
-      removeListeners();
-      status("unsupported");
-    } finally {
-      restore();
-    }
-  }
-  function removeListeners() {
-    for (const [topic, fn] of handlers) {
-      try {
-        manager?.off(topic, caller, fn);
-      } catch {}
-    }
-    handlers.clear();
-  }
-  function discover() {
-    if (stopped) return;
-    try {
-      const proto = page.Laya?.EventDispatcher?.prototype;
-      if (!proto) return;
-      win.clearInterval(timer);
-      const original = Object.getOwnPropertyDescriptor(proto, "event");
-      if (typeof original?.value !== "function") {
-        status("unsupported");
-        return;
-      }
-      function observe(topic, args) {
-        let discovered;
-        // Leave ordinary game events on the original path.
-        if (
-          !stopped &&
-          !manager &&
-          (topic === readyTopic || topic === catalogTopic || topics.has(topic))
-        ) {
-          try {
-            if (isManager(this)) {
-              discovered = this;
-              if (topic !== readyTopic) {
-                if (Array.isArray(args)) receive(topic, args[0], args[1]);
-                else receive(topic, args);
-              }
-            }
-          } catch {
-            /* Always call the original method. */
-          }
-        }
-        try {
-          return Reflect.apply(original.value, this, arguments);
-        } finally {
-          // The first native dispatch sees the original listener list and
-          // preserves its return value and exceptions.
-          if (discovered) {
-            try {
-              listen(discovered);
-            } catch {}
-          }
-        }
-      }
-      Object.defineProperty(proto, "event", { ...original, value: observe });
-      restore = () => {
-        if (Object.getOwnPropertyDescriptor(proto, "event")?.value === observe)
-          Object.defineProperty(proto, "event", original);
-      };
-      status("waiting");
-    } catch {
-      status("unsupported");
-    }
-  }
-  timer = win.setInterval(discover, 250);
-  discover();
+  const unsubscribe = events.subscribe(keys, receive, status);
+  if (own) events.start();
   return () => {
     stopped = true;
-    win.clearInterval(timer);
-    try {
-      restore();
-    } catch {}
-    removeListeners();
+    unsubscribe();
+    if (own) events.destroy();
     recruits.clear();
-    manager = null;
   };
 }
